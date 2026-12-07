@@ -33,6 +33,7 @@ const cart = {
     if (same) same.qty = Math.min(20, same.qty + qty);
     else items.push({ id: l.id, size, qty, title: l.title, price: l.price, type: l.type, imageKey: l.imageKey || null, seller: l.official ? 'official' : l.sellerId, sellerName: l.official ? 'The Burrow' : l.sellerName });
     cart.set(items); toast(`Added “${l.title}” to your cart.`);
+    const c = $('#cartCount'); c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump');
   },
 };
 cart.set(cart.get());
@@ -46,6 +47,7 @@ function syncPlayButtons() {
     b.classList.toggle('playing', on);
     b.setAttribute('aria-label', on ? 'Pause preview' : 'Play preview');
     b.innerHTML = on ? ICON.pause : ICON.play;
+    b.closest('.beat')?.classList.toggle('playing', on);
   });
 }
 function togglePlay(id, key) {
@@ -387,6 +389,48 @@ async function dropAdmin() {
   }); };
 }
 
+// ---------- motion: scroll reveal + drifting ash ----------
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+const revealer = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(e => {
+  if (e.isIntersecting) { e.target.classList.add('in'); revealer.unobserve(e.target); }
+}), { rootMargin: '0px 0px -8% 0px' }) : null;
+function reveal() {
+  if (!revealer || still.matches) return;
+  view.querySelectorAll('.card, .beat, .song, .panel, .cta, .rowline, .sechead, .empty, .item .art, .item .info').forEach((el, i) => {
+    if (el.classList.contains('reveal')) return;
+    el.classList.add('reveal');
+    el.style.transitionDelay = `${Math.min(i % 6, 5) * 70}ms`;
+    revealer.observe(el);
+  });
+}
+new MutationObserver(() => reveal()).observe(view, { childList: true, subtree: true });
+
+(function ash() {
+  const c = $('#ash');
+  if (!c || still.matches) return;
+  const ctx = c.getContext('2d');
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  let w, h;
+  const size = () => { w = innerWidth; h = innerHeight; c.width = w * dpr; c.height = h * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); };
+  size(); addEventListener('resize', size);
+  const bits = Array.from({ length: 55 }, () => ({ x: Math.random(), y: Math.random(), vy: 0.0004 + Math.random() * 0.0009, sw: Math.random() * 6.28, r: 0.8 + Math.random() * 2, ember: Math.random() < 0.3 }));
+  let last = performance.now();
+  const tick = t => {
+    const dt = Math.min(50, t - last) / 16.7; last = t;
+    ctx.clearRect(0, 0, w, h);
+    if (!document.body.classList.contains('on-drops') && !document.hidden) for (const b of bits) {
+      b.y += b.vy * dt; b.sw += 0.02 * dt;
+      if (b.y > 1.02) { b.y = -0.02; b.x = Math.random(); }
+      const x = (b.x + Math.sin(b.sw) * 0.01) * w, y = b.y * h;
+      if (b.ember) { ctx.fillStyle = `rgba(255, ${90 + (Math.sin(b.sw * 3) * 40 | 0)}, 60, ${0.5 + 0.4 * Math.sin(b.sw * 2)})`; ctx.shadowColor = '#ff3b2f'; ctx.shadowBlur = 6; }
+      else { ctx.fillStyle = 'rgba(190, 180, 170, 0.35)'; ctx.shadowBlur = 0; }
+      ctx.beginPath(); ctx.arc(x, y, b.r, 0, 6.29); ctx.fill();
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+})();
+
 // ---------- router ----------
 async function route() {
   cleanup?.(); cleanup = null;
@@ -396,6 +440,7 @@ async function route() {
   if (a11yMoved) view.focus({ preventScroll: true });
   a11yMoved = true;
   window.scrollTo(0, 0);
+  document.body.classList.toggle('on-drops', parts[0] === 'drops');
   await api.ready;
   switch (parts[0]) {
     case 'drops': cleanup = renderDrops(view, api); document.title = 'Upcoming drops — The Burrow'; return;

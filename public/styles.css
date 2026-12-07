@@ -129,3 +129,124 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.75); }
 .toast.bad { background: var(--accent); }
 .progress { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
 .progress i { display: block; height: 100%; background: var(--accent); width: 0; }
+
+/* =================== motion everywhere =================== */
+/* hand-drawn "boil": the #rough filter's noise re-rolls a few times a second (SMIL in index.html) */
+
+/* ash and embers drifting over every page (js/app.js) */
+#ash { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 0; }
+
+/* paint dripping from the drips along the top edge */
+.topdrips { position: absolute; top: 0; left: 0; right: 0; height: 0; z-index: 0; pointer-events: none; }
+.topdrips i { position: absolute; top: 70px; width: 8px; height: 14px; margin-left: -4px; border-radius: 50% 50% 50% 50% / 40% 40% 60% 60%; background: #4a0d12; animation: paintfall 4s cubic-bezier(.6, 0, 1, .5) infinite; }
+@keyframes paintfall { 0% { transform: translateY(0) scaleY(0.3); opacity: 0; } 30% { transform: translateY(0) scaleY(1.3); opacity: 1; } 100% { transform: translateY(520px) scaleY(1.6); opacity: 0; } }
+
+/* the graffiti wall breathes: pieces float, tags flicker like fresh spray, stains pulse */
+.bg > * { animation: float 9s ease-in-out infinite alternate; }
+.bg > *:nth-child(3n) { animation-duration: 12s; animation-delay: -4s; }
+.bg > *:nth-child(3n+1) { animation-duration: 7s; animation-delay: -2s; }
+.bg > div[style*="filter: blur"] { animation: stain 8s ease-in-out infinite alternate; }
+.bg > div:not([style*="filter: blur"]) { animation: float 9s ease-in-out infinite alternate, spray 5s steps(1) infinite; }
+@keyframes float { from { translate: 0 0; } to { translate: 6px -10px; } }
+@keyframes stain { from { scale: 1; } to { scale: 1.18; } }
+@keyframes spray { 0%, 100% { filter: none; } 40% { filter: brightness(1.8); } 42% { filter: none; } 71% { filter: brightness(1.5); } 72% { filter: none; } }
+
+/* texture: grain crawls, scratches flicker, vignette breathes */
+.fx-grain { animation: grain 0.5s steps(4) infinite; }
+@keyframes grain { 0% { translate: 0 0; } 25% { translate: -20px 14px; } 50% { translate: 18px -22px; } 75% { translate: -12px -8px; } 100% { translate: 10px 20px; } }
+.fx-streaks { animation: streaks 0.25s steps(2) infinite; }
+@keyframes streaks { 50% { translate: 3px 0; opacity: 0.12; } }
+.fx-vignette { animation: vignette 6s ease-in-out infinite alternate; }
+@keyframes vignette { to { opacity: 0.75; } }
+
+/* logo bunny: ears twitch, eyes flash */
+.logo svg { overflow: visible; }
+.logo .ear-l, .logo .ear-r { transform-box: fill-box; transform-origin: bottom center; animation: twitch 4s ease-in-out infinite; }
+.logo .ear-r { animation-delay: -0.3s; animation-duration: 5s; }
+@keyframes twitch { 0%, 80%, 100% { rotate: 0deg; } 84% { rotate: -14deg; } 88% { rotate: 8deg; } 92% { rotate: -6deg; } }
+.logo .logo-eyes { animation: eyeflash 3s steps(1) infinite; }
+@keyframes eyeflash { 0%, 100% { stroke: #e0242f; } 50% { stroke: #ff6b74; } 52% { stroke: #e0242f; } }
+.logo:hover svg { animation: shake 0.4s linear infinite; }
+
+/* hero bunny: sways, ears flop, eyes blink, drool drips */
+.bunny { overflow: visible; transform-origin: 50% 90%; animation: bunnysway 5s ease-in-out infinite alternate; }
+@keyframes bunnysway { from { rotate: -3deg; } to { rotate: 3deg; translate: 0 -6px; } }
+.bunny .b-ear-l, .bunny .b-ear-r { transform-box: fill-box; transform-origin: bottom center; animation: earflop 3s ease-in-out infinite alternate; }
+.bunny .b-ear-r { animation-duration: 3.7s; animation-direction: alternate-reverse; }
+@keyframes earflop { from { rotate: -5deg; } to { rotate: 6deg; } }
+.bunny .b-eyes { transform-box: fill-box; transform-origin: center; animation: blinkx 4.5s infinite; }
+@keyframes blinkx { 0%, 46%, 54%, 100% { scale: 1 1; } 50% { scale: 1 0.1; } 75% { scale: 1.1; } 77% { scale: 1; } }
+.bunny .b-mouth { animation: mutter 2.6s steps(2) infinite; }
+@keyframes mutter { 50% { translate: 0 2px; } }
+.bunny .b-drool { stroke-dasharray: 80; animation: drool 3.2s ease-in infinite; }
+@keyframes drool { 0% { stroke-dashoffset: 80; } 60%, 100% { stroke-dashoffset: 0; } }
+.bunny .b-drop { animation: dropfall 3.2s ease-in infinite; }
+@keyframes dropfall { 0%, 55% { opacity: 0; translate: 0 0; } 60% { opacity: 1; } 100% { opacity: 0; translate: 0 80px; } }
+.bunny .b-scrib, .bunny .b-doodles { stroke-dasharray: 700; animation: scribble 6s ease-in-out infinite alternate; }
+@keyframes scribble { from { stroke-dashoffset: 700; } 40%, to { stroke-dashoffset: 0; } }
+.bunny .b-rip { animation: spray 4s steps(1) infinite; }
+
+/* hero title letters jitter, tag wobbles */
+h1.title span { animation: jitter 2.8s steps(1) infinite; }
+h1.title span:nth-child(2) { animation-delay: -0.9s; } h1.title span:nth-child(3) { animation-delay: -1.7s; }
+@keyframes jitter { 0%, 100% { translate: 0 0; } 20% { translate: 1px -2px; } 40% { translate: -2px 1px; } 60% { translate: 2px 2px; } 80% { translate: -1px -1px; } }
+.tag { animation: wobble 3s ease-in-out infinite alternate; }
+@keyframes wobble { from { rotate: -2deg; } to { rotate: 2deg; } }
+
+/* section headings shiver; underlines scribble in */
+.sechead h2 { animation: shiver 6s ease-in-out infinite alternate; }
+@keyframes shiver { to { translate: 3px -2px; rotate: 1deg; } }
+.sechead svg path { stroke-dasharray: 240; stroke-dashoffset: 240; animation: draw 1.4s ease-out 0.3s forwards, redraw 7s ease-in-out 2s infinite; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes redraw { 0%, 85%, 100% { stroke-dashoffset: 0; } 92% { stroke-dashoffset: 240; } }
+
+/* things drop into place as you scroll (js adds .in) */
+.reveal { opacity: 0; translate: 0 40px; rotate: -3deg; transition: opacity 0.6s ease, translate 0.6s cubic-bezier(.2, 1.4, .4, 1), rotate 0.6s ease; }
+.reveal.in { opacity: 1; translate: 0 0; rotate: 0deg; }
+
+/* cards: tape flutters, they shake when touched */
+.tape { animation: flutter 2.4s ease-in-out infinite alternate; }
+@keyframes flutter { to { transform: rotate(-9deg) translateY(-2px); } }
+.card:hover, .song:hover .cover { animation: shake 0.35s linear 2; }
+.card .ph img, .cover img { transition: scale 0.4s ease, filter 0.4s ease; }
+.card:hover .ph img, .song:hover .cover img { scale: 1.06; filter: contrast(1.2) saturate(1.3); }
+.badge { animation: wobble 2.2s ease-in-out infinite alternate; }
+.soldout { animation: spray 3s steps(1) infinite; }
+@keyframes shake { 0%, 100% { translate: 0 0; } 25% { translate: -3px 1px; } 50% { translate: 3px -1px; } 75% { translate: -2px 0; } }
+
+/* buttons wobble on hover, red ones pulse */
+.btn:hover { animation: btnwob 0.5s ease-in-out infinite alternate; }
+@keyframes btnwob { from { transform: rotate(-2deg); } to { transform: rotate(1.5deg) scale(1.03); } }
+.btn.red { animation: redpulse 2.6s ease-in-out infinite; }
+@keyframes redpulse { 50% { box-shadow: 0 0 22px rgba(224, 36, 47, 0.55); } }
+
+/* playing a beat: button pulses, the waveform comes alive */
+.play.playing { animation: redpulse 1s ease-in-out infinite; }
+.beat.playing .wave path { stroke: #e0242f; stroke-dasharray: 12 6; animation: wavemove 0.6s linear infinite; }
+@keyframes wavemove { to { stroke-dashoffset: -36; } }
+.beat.playing .wave { animation: shake 0.3s linear infinite; }
+
+/* cart count bounces when something goes in */
+#cartCount { display: inline-block; }
+#cartCount.bump { animation: bump 0.6s cubic-bezier(.3, 2, .5, 1); }
+@keyframes bump { 30% { scale: 1.8; rotate: -12deg; color: #e0242f; } }
+
+/* nav links and footer */
+.links a { display: inline-block; transition: rotate 0.2s, translate 0.2s; }
+.links a:hover { rotate: -4deg; translate: 0 -2px; }
+.links a[aria-current=page] { animation: wobble 1.6s ease-in-out infinite alternate; }
+footer.bottom .salt { animation: wobble 4s ease-in-out infinite alternate; }
+.empty { animation: emptybreath 4s ease-in-out infinite alternate; }
+@keyframes emptybreath { to { border-color: var(--accent); } }
+dialog[open] { animation: slam 0.35s cubic-bezier(.3, 1.6, .5, 1); }
+@keyframes slam { from { scale: 0.6; rotate: -6deg; opacity: 0; } }
+.toast:not([hidden]) { animation: slam 0.3s cubic-bezier(.3, 1.6, .5, 1); }
+main#view > * { animation: enter 0.45s ease-out; }
+@keyframes enter { from { opacity: 0; translate: 0 14px; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .reveal { opacity: 1; translate: none; rotate: none; }
+  #ash { display: none; }
+}
+body.on-drops #ash { display: none; }
