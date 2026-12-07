@@ -1,13 +1,13 @@
 # The Burrow
 
-Merch, beats and songs from the underground. Fans buy, producers and artists sell, and upcoming drops count down on a brain-wired computer in a back-alley lab.
+Merch, beats and songs from the underground. Fans buy, producers and artists sell, and upcoming drops count down in an animated underground burrow.
 
 - **Shop:** merch (with sizes and stock), beats and songs with audio previews you can play on the site.
 - **Cart and checkout:** Stripe Checkout, one seller per checkout. Merch asks for a shipping address.
 - **Library:** buyers download the beats and songs they own, and track merch orders.
 - **Sell:** anyone can sign in, connect Stripe payouts, upload previews, full files and pictures, and list items. Sellers see their sales and mark merch shipped.
 - **Fees:** the platform keeps **5%** of community sales, taken automatically by Stripe. **Official Burrow drops** are sold by the platform itself with no fee.
-- **Drops:** admins announce upcoming drops. The Drops page shows them on the monitor with live countdowns.
+- **Drops:** admins announce upcoming drops. The Drops page is an animated burrow: a rainy graveyard up top, rabbit tunnels below, and a lantern-lit chamber where each drop is nailed to the wall with a live countdown.
 
 Everything runs on **free plans**: Firebase Spark (sign-in and database), Cloudflare Workers (site, API, payments) and Cloudflare R2 (files, free up to 10 GB). It uses the **same Stripe account as Nightdrive** (Stripe Connect, Express accounts where Stripe covers losses).
 
@@ -19,7 +19,7 @@ Everything runs on **free plans**: Firebase Spark (sign-in and database), Cloudf
 public/                the website (plain HTML/CSS/JS modules, no build step)
   firebase-config.js   Firebase web config + apiUrl (the Worker's address)
   js/app.js            router and pages: shop, item, cart, library, sell
-  js/drops.js          the Upcoming Drops scene and its effects
+  js/drops.js          the animated Upcoming Drops burrow
   js/api.js            Firebase Auth + Firestore reads; calls to the Worker
   js/logic.js          copy of server/logic.js (run ./sync-shared.sh after editing the server copy)
 server/                Cloudflare Worker, no npm packages needed at runtime

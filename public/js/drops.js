@@ -1,149 +1,170 @@
-// Upcoming Drops page: a brain wired into an old computer in a run-down alley lab.
-// The monitor lists every upcoming drop with a live countdown. Background effects:
-// flickering tube light, sweeping alarm light, rain, sparks from a broken cable, dust,
-// dripping pipes with puddle ripples, drifting fog, swaying cables, electric arcs on the brain.
+// Upcoming Drops page: a graveyard at night up top, rabbit tunnels underneath, and a lantern-lit
+// chamber where every upcoming drop is nailed to the dirt wall with a live countdown.
+// Everything moves: moon, clouds, bats, rain, fog, grass, tombstones, tree, roots, lantern, sign,
+// tags, dripping water, falling dirt, drifting spores, blinking eyes, running rabbits, a worm,
+// and the chamber shakes now and then when something digs nearby.
 import { countdown } from './logic.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const TYPE = { merch: 'MERCH', beat: 'BEAT', song: 'SONG', other: 'DROP' };
-const when = at => new Date(at).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).toUpperCase();
+const when = at => new Date(at).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-function sceneHtml() {
-  // pipes along the top with drip points, swaying cables, graffiti, a shelf of glowing jars
-  const drips = [[14, 118, 0], [31, 92, 1.1], [63, 126, 2.0], [86, 104, 0.6]];
+// a rabbit silhouette, used running through the tunnels
+const RABBIT = `<g fill="#0a0403" stroke="#e0242f" stroke-opacity="0.55" stroke-width="1.2">
+  <path d="M-20 4 C -22 -8, -8 -14, 6 -10 C 14 -16, 22 -12, 22 -4 C 26 -2, 26 6, 20 8 L -16 10 C -22 10, -22 6, -20 4 Z"></path>
+  <path d="M12 -12 C 10 -28, 16 -32, 18 -16 M16 -12 C 18 -30, 26 -30, 21 -14"></path>
+  <circle cx="17" cy="-4" r="1.6" fill="#ff3b47" stroke="none"></circle><circle cx="-21" cy="2" r="4" fill="#d9c8ac" stroke="none"></circle>
+  <animateTransform attributeName="transform" type="translate" values="0 0;0 -7;0 0" dur="0.32s" repeatCount="indefinite"></animateTransform></g>`;
+
+function surface() {
+  const tufts = Array.from({ length: 64 }, (_, i) => {
+    const x = i * 23 + (i % 3) * 5, h = 8 + (i * 7) % 12;
+    return `<path d="M${x} 150 l -3 -${h} M${x + 4} 150 l 2 -${h + 4} M${x + 8} 150 l 4 -${h - 2}"></path>`;
+  }).join('');
   return `
-  <div class="layer beam"></div>
-  <div class="layer lightwash"></div>
-  <div class="layer tube" aria-hidden="true"></div>
-  <div class="layer alarm" aria-hidden="true"></div>
-  <svg class="layer wallart" aria-hidden="true" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
-    <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M0 520 L 230 520 L 230 900 M0 560 h230 M0 600 h230 M0 640 h230 M0 680 h230 M0 720 h230 M0 760 h230 M0 800 h230 M0 840 h230 M40 520 v380 M80 520 v380 M120 520 v380 M160 520 v380 M200 520 v380" stroke="#2c1c1c" stroke-width="2" opacity="0.8"></path>
-      <path d="M0 540 l 230 300 M0 700 l 150 200 M230 560 l -230 300" stroke="#2c1c1c" stroke-width="2" opacity="0.6"></path>
-      <path d="M0 520 C 60 506, 150 530, 230 516" stroke="#5a4a40" stroke-width="5"></path>
-    </g>
-    <text x="70" y="300" font-size="130" fill="none" stroke="#5a1218" stroke-width="3" transform="rotate(-8 70 300)" class="hide-sm">DROPS</text>
-    <path d="M80 320 C 200 300, 360 330, 470 306" stroke="#5a1218" stroke-width="5" fill="none" class="hide-sm"></path>
-    <path d="M150 316 c 2 24 4 36 0 52 M320 322 c 2 18 3 28 0 40" stroke="#5a1218" stroke-width="5" fill="none" stroke-linecap="round" class="hide-sm"></path>
-    <text x="1060" y="560" font-size="46" fill="#e9e1d6" opacity="0.13" transform="rotate(7 1060 560)" style="font-family: 'Rock Salt', cursive" class="hide-sm">soon...</text>
-    <text x="300" y="470" font-size="54" fill="#e0242f" opacity="0.2" transform="rotate(-12 300 470)" class="hide-sm">x_x</text>
-    <text x="1060" y="840" font-size="34" fill="#e9e1d6" opacity="0.12" style="font-family: 'Rock Salt', cursive" class="hide-sm">dont touch the brain</text>
-    <g stroke="#e9e1d6" stroke-opacity="0.16" stroke-width="3" fill="none" class="hide-sm"><path d="M520 180 l 30 30 M550 180 l -30 30 M600 175 v 50 M590 200 h 20"></path></g>
-    <rect x="1110" y="120" width="190" height="120" fill="#0d0506" stroke="#3a2a28" stroke-width="6" class="hide-sm"></rect>
-    <path d="M1110 150 h190 M1110 180 h190 M1110 210 h190" stroke="#3a2a28" stroke-width="4" class="hide-sm"></path>
-    <rect x="1114" y="124" width="182" height="112" fill="#e0242f" opacity="0.08" class="jarglow hide-sm"></rect>
+  <div class="layer sky"></div>
+  <div class="layer moon"></div>
+  <div class="layer cloud" style="top: 70px; width: 220px; animation-duration: 48s; animation-delay: -10s"></div>
+  <div class="layer cloud" style="top: 120px; width: 160px; animation-duration: 62s; animation-delay: -40s; opacity: 0.8"></div>
+  <div class="layer cloud" style="top: 40px; width: 280px; animation-duration: 75s; animation-delay: -22s; opacity: 0.7"></div>
+  ${[[60, 14, 0], [110, 19, -7], [30, 23, -15]].map(([top, dur, delay]) => `<div class="layer bat" style="top: ${top}px; animation-duration: ${dur}s; animation-delay: ${delay}s"><svg width="34" height="16" viewBox="0 0 34 16" aria-hidden="true"><path d="M17 8 C 13 2, 6 0, 0 4 C 5 5, 7 9, 9 12 C 11 9, 14 9, 17 12 C 20 9, 23 9, 25 12 C 27 9, 29 5, 34 4 C 28 0, 21 2, 17 8 Z" fill="#0a0406"></path></svg></div>`).join('')}
+  <svg class="layer graveyard" aria-hidden="true" viewBox="0 0 1440 170" preserveAspectRatio="xMidYMax slice">
+    <path d="M0 150 C 200 138, 380 156, 600 146 S 1000 140, 1200 150 S 1380 146, 1440 148 V170 H0 Z" fill="#1a0c0a"></path>
+    <g class="tree"><path d="M150 150 C 156 110, 146 80, 160 40 M156 96 C 130 80, 110 84, 96 66 M158 70 C 180 54, 196 58, 214 40 M160 40 C 152 26, 158 16, 150 6 M106 72 l -14 -12 M204 48 l 10 -16" stroke="#0a0406" stroke-width="7" fill="none" stroke-linecap="round"></path>
+      <path d="M200 52 v 26" stroke="#3a2a28" stroke-width="1.5"></path><path d="M192 78 h16 l -2 10 h-12 Z" fill="#2a1a14"></path></g>
+    <g class="stone"><path d="M330 150 V 104 C 330 82, 372 82, 372 104 V 150 Z" fill="#2c2427" stroke="#140c0c" stroke-width="3"></path><text x="351" y="126" text-anchor="middle" font-size="14" fill="#6a5a5c" style="font-family: 'Permanent Marker', cursive">RIP</text></g>
+    <g class="stone"><path d="M470 150 V 92 h -14 v -12 h 14 v -14 h 12 v 14 h 14 v 12 h -14 V 150 Z" fill="#241d20" stroke="#140c0c" stroke-width="3"></path></g>
+    <g class="stone"><path d="M600 150 V 112 C 600 96, 636 96, 636 112 V 150 Z" fill="#2a2225" stroke="#140c0c" stroke-width="3" transform="rotate(-6 618 150)"></path></g>
+    <g class="stone hide-sm"><path d="M1010 150 V 100 C 1010 76, 1060 76, 1060 100 V 150 Z" fill="#2c2427" stroke="#140c0c" stroke-width="3"></path>
+      <path d="M1026 96 c -2 -10, 2 -14, 4 -4 M1040 96 c 2 -10, 6 -10, 3 0 M1028 112 l 4 4 M1032 112 l -4 4 M1038 112 l 4 4 M1042 112 l -4 4" stroke="#e0242f" stroke-opacity="0.6" stroke-width="2" fill="none"></path></g>
+    <g class="stone hide-sm"><path d="M1150 150 V 118 h 34 V 150 Z" fill="#221b1e" stroke="#140c0c" stroke-width="3" transform="rotate(5 1167 150)"></path></g>
+    <g class="stone hide-sm"><path d="M1290 150 V 96 h -12 v -10 h 12 v -12 h 10 v 12 h 12 v 10 h -12 V 150 Z" fill="#241d20" stroke="#140c0c" stroke-width="3" transform="rotate(-8 1295 150)"></path></g>
+    <ellipse cx="860" cy="152" rx="46" ry="11" fill="#050202"></ellipse>
+    <path d="M812 150 c 10 -8, 30 -10, 48 -10 s 38 2, 48 10" stroke="#3a1f14" stroke-width="4" fill="none"></path>
+    <g class="grass" stroke="#1f1a12" stroke-width="2" stroke-linecap="round" fill="none">${tufts}</g>
   </svg>
-  <svg class="layer pipes" aria-hidden="true" viewBox="0 0 100 22" preserveAspectRatio="none">
-    <path d="M0 4 H100" stroke="#3b2f2b" stroke-width="3.2" vector-effect="non-scaling-stroke" style="stroke-width: 22px"></path>
-    <path d="M0 4 H100" stroke="#55453d" stroke-width="2" vector-effect="non-scaling-stroke" style="stroke-width: 6px" transform="translate(0 -1.4)"></path>
-    <path d="M0 11 H40 Q 46 11 46 15 V22 M60 11 H100" stroke="#2a201d" vector-effect="non-scaling-stroke" style="stroke-width: 14px" fill="none"></path>
-    ${drips.map(([x]) => `<rect x="${x - 0.7}" y="2" width="1.4" height="6" fill="#2a201d"></rect>`).join('')}
-  </svg>
-  ${drips.map(([x, , delay]) => `<span class="layer drip" style="left: ${x}%; top: 46px; --fall: 780px; animation-delay: ${delay}s"></span><span class="layer ripple" style="left: ${x}%; animation-delay: ${delay}s"></span>`).join('')}
-  <div class="layer puddle" style="left: 8%; width: 30%"></div>
-  <div class="layer puddle" style="left: 58%; width: 36%"></div>
-  <svg class="layer cables" aria-hidden="true" viewBox="0 0 1440 900" preserveAspectRatio="none">
-    <g fill="none" stroke-linecap="round">
-      <path d="M180 30 C 200 260, 420 200, 470 480" stroke="#120c0b" stroke-width="7"></path>
-      <path d="M1280 30 C 1240 300, 1030 220, 960 470" stroke="#1a0f0e" stroke-width="6"></path>
-      <path d="M760 30 C 780 120, 700 140, 720 200" stroke="#120c0b" stroke-width="5"></path>
-      <path d="M1360 30 C 1380 240, 1320 360, 1350 420" stroke="#120c0b" stroke-width="6"></path>
-    </g>
-  </svg>
-  <svg class="layer shelf" aria-hidden="true" viewBox="0 0 260 300" style="top: 300px">
-    <path d="M0 120 H260 M0 260 H260" stroke="#3a2a28" stroke-width="8"></path>
-    <g class="jarglow"><rect x="20" y="56" width="44" height="60" rx="8" fill="#2a5a3a" opacity="0.5"></rect><rect x="90" y="40" width="54" height="76" rx="8" fill="#e0242f" opacity="0.35"></rect><rect x="170" y="70" width="40" height="46" rx="6" fill="#3a7fbf" opacity="0.35"></rect></g>
-    <g fill="none" stroke="#c9bdb0" stroke-opacity="0.35" stroke-width="2"><rect x="20" y="56" width="44" height="60" rx="8"></rect><rect x="90" y="40" width="54" height="76" rx="8"></rect><rect x="170" y="70" width="40" height="46" rx="6"></rect><rect x="40" y="196" width="60" height="60" rx="10"></rect><rect x="150" y="210" width="34" height="46" rx="6"></rect></g>
-    <path d="M58 226 c 10 -16 26 -6 20 6 c -6 14 -20 2 -10 -6" stroke="#e0242f" stroke-opacity="0.5" fill="none" stroke-width="2"></path>
-  </svg>
-  <div class="layer fog a"></div><div class="layer fog b"></div>
-  <canvas class="fx" aria-hidden="true"></canvas>`;
+  <div class="layer fogsurf a"></div><div class="layer fogsurf b"></div>`;
 }
 
-function rigHtml() {
+function underground() {
   return `
-  <div class="rig">
-    <div class="brainjar" aria-hidden="true">
-      <svg viewBox="0 0 210 200">
-        <ellipse cx="105" cy="186" rx="92" ry="12" fill="#15110f"></ellipse>
-        <rect x="22" y="170" width="166" height="20" rx="6" fill="#3b2f2b" stroke="#15110f" stroke-width="3"></rect>
-        <path d="M30 172 V 70 C 30 20, 180 20, 180 70 V 172" fill="rgba(120, 200, 190, 0.10)" stroke="rgba(220, 240, 240, 0.45)" stroke-width="3"></path>
-        <path d="M30 120 H180 V172 H30 Z" fill="rgba(224, 36, 47, 0.10)"></path>
-        <path d="M44 70 C 46 46, 60 36, 72 34" stroke="rgba(255,255,255,0.5)" stroke-width="4" fill="none" stroke-linecap="round"></path>
-        <g class="brain">
-          <path d="M60 128 C 44 124, 42 100, 56 92 C 52 72, 74 60, 88 68 C 94 52, 122 52, 128 66 C 144 58, 164 74, 158 92 C 172 100, 168 126, 150 130 C 146 146, 122 150, 114 140 C 106 152, 82 150, 78 138 C 66 142, 56 138, 60 128 Z" fill="#c4566a" stroke="#6b1520" stroke-width="3"></path>
-          <path d="M105 64 C 100 90, 112 110, 104 142 M70 92 c 10 -6 20 4 14 12 c -6 8 6 16 16 10 M126 84 c 12 -8 26 2 18 12 c -6 8 4 18 14 12 M64 118 c 12 4 18 -6 28 0 M118 122 c 10 6 20 -4 30 2 M84 76 c 4 8 14 6 16 0 M138 104 c -8 6 -4 16 6 16" fill="none" stroke="#7a1d2c" stroke-width="2.5" stroke-linecap="round"></path>
-        </g>
-        <circle class="bubble" cx="60" cy="165" r="3" fill="rgba(255,255,255,0.4)"></circle>
-        <circle class="bubble" cx="150" cy="168" r="2.5" fill="rgba(255,255,255,0.4)" style="animation-delay: 1.4s"></circle>
-        <circle class="bubble" cx="96" cy="170" r="2" fill="rgba(255,255,255,0.4)" style="animation-delay: 2.3s"></circle>
-        <path d="M52 186 C 40 220, 20 214, 10 240 M158 186 C 170 214, 196 210, 204 240 M105 190 V 240" stroke="#120c0b" stroke-width="6" fill="none"></path>
-        <circle cx="36" cy="100" r="5" fill="#9fd8ff"></circle><circle cx="174" cy="100" r="5" fill="#9fd8ff"></circle>
-        <polyline class="arc" points="" fill="none" stroke="#dff4ff" stroke-width="2"></polyline>
-        <polyline class="arc" points="" fill="none" stroke="#dff4ff" stroke-width="1.5"></polyline>
-      </svg>
-    </div>
-    <div class="crt">
-      <div class="screen" id="dropScreen">
-        <div class="boot">BURROW·OS &nbsp;// neural link: <span id="linkState">online</span> &nbsp;// signal ▓▓▓▒░</div>
-        <h1 class="glitch" data-text="COMING SOON">COMING SOON</h1>
-        <ul class="drops-list" id="dropsList" aria-live="polite"><li><span class="t">scanning the brain for drops<span class="cursor"></span></span></li></ul>
-        <svg class="tear" aria-hidden="true" preserveAspectRatio="none" viewBox="0 0 100 100"><rect class="tearbar" x="0" y="-10" width="100" height="3" fill="rgba(255,255,255,0.08)"></rect></svg>
+  <div class="layer dirt"></div>
+  <svg class="layer strata" aria-hidden="true" viewBox="0 0 1440 1020" preserveAspectRatio="xMidYMin slice">
+    <g fill="#2a1912" stroke="#120807" stroke-width="2">
+      <ellipse class="rock" cx="120" cy="120" rx="34" ry="20"></ellipse><ellipse class="rock" cx="1330" cy="210" rx="44" ry="24"></ellipse>
+      <ellipse class="rock" cx="260" cy="620" rx="26" ry="16"></ellipse><ellipse class="rock" cx="1210" cy="720" rx="30" ry="18"></ellipse>
+      <ellipse class="rock" cx="70" cy="900" rx="40" ry="22"></ellipse><ellipse class="rock" cx="1390" cy="940" rx="36" ry="20"></ellipse>
+    </g>
+    <g fill="#3a241a">${Array.from({ length: 40 }, (_, i) => `<circle cx="${(i * 197) % 1440}" cy="${40 + (i * 131) % 960}" r="${2 + (i % 4)}"></circle>`).join('')}</g>
+    <g class="bones" stroke="#bfb2a0" stroke-opacity="0.5" stroke-width="5" stroke-linecap="round" fill="none">
+      <g><path d="M300 210 l 60 18"></path><circle cx="296" cy="206" r="5"></circle><circle cx="364" cy="232" r="5"></circle></g>
+      <g><path d="M1100 520 l 50 -22"></path><circle cx="1096" cy="524" r="5"></circle><circle cx="1154" cy="494" r="5"></circle></g>
+      <g transform="translate(1250 360)"><path d="M0 0 C -2 -20, 30 -20, 28 0 C 28 10, 22 14, 14 14 C 6 14, 0 10, 0 0 Z M6 -16 c -2 -16, 4 -20, 6 -4 M20 -16 c 2 -16, 8 -14, 4 -2" stroke-width="3"></path><path d="M7 -2 l 4 4 M11 -2 l -4 4 M17 -2 l 4 4 M21 -2 l -4 4" stroke="#e0242f" stroke-width="2"></path></g>
+    </g>
+    <path id="wormPath" d="M80 780 C 240 760, 360 810, 520 790" fill="none"></path>
+    <g><path d="M-16 0 C -10 -6, -4 6, 2 0 S 12 -6, 18 0" stroke="#c4566a" stroke-width="6" stroke-linecap="round" fill="none">
+      <animate attributeName="d" dur="0.7s" repeatCount="indefinite" values="M-16 0 C -10 -6, -4 6, 2 0 S 12 -6, 18 0;M-14 0 C -8 6, -2 -6, 4 0 S 12 6, 16 0;M-16 0 C -10 -6, -4 6, 2 0 S 12 -6, 18 0"></animate></path>
+      <animateMotion dur="24s" repeatCount="indefinite" rotate="auto" keyPoints="0;1;0" keyTimes="0;0.5;1" calcMode="linear"><mpath href="#wormPath"></mpath></animateMotion></g>
+  </svg>
+  <svg class="layer tunnels" aria-hidden="true" viewBox="0 0 1440 1320" preserveAspectRatio="xMidYMin slice">
+    <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path id="tMain" d="M860 300 C 900 360, 980 380, 960 430 S 780 450, 760 500" stroke="#070302" stroke-width="58"></path>
+      <path id="tLeft" d="M-40 560 C 120 520, 200 600, 300 560 S 420 540, 470 620" stroke="#070302" stroke-width="50"></path>
+      <path id="tRight" d="M1480 820 C 1360 860, 1300 780, 1200 820 S 1060 900, 1010 860" stroke="#070302" stroke-width="50"></path>
+      <path id="tLow" d="M-40 1120 C 200 1090, 300 1170, 520 1120" stroke="#070302" stroke-width="44"></path>
+      <g class="glowpath" stroke="#e0242f" stroke-opacity="0.08" stroke-width="66"><use href="#tMain"></use><use href="#tLeft"></use><use href="#tRight"></use><use href="#tLow"></use></g>
+    </g>
+    <g>${RABBIT}<animateMotion dur="11s" repeatCount="indefinite" rotate="auto"><mpath href="#tLeft"></mpath></animateMotion>
+      <animate attributeName="opacity" dur="11s" repeatCount="indefinite" values="0;1;1;0" keyTimes="0;0.05;0.92;1"></animate></g>
+    <g>${RABBIT}<animateMotion dur="9s" begin="-4s" repeatCount="indefinite" rotate="auto"><mpath href="#tMain"></mpath></animateMotion>
+      <animate attributeName="opacity" dur="9s" begin="-4s" repeatCount="indefinite" values="0;1;1;0" keyTimes="0;0.06;0.9;1"></animate></g>
+    <g>${RABBIT}<animateMotion dur="15s" begin="-6s" repeatCount="indefinite" rotate="auto"><mpath href="#tRight"></mpath></animateMotion>
+      <animate attributeName="opacity" dur="15s" begin="-6s" repeatCount="indefinite" values="0;1;1;0" keyTimes="0;0.05;0.93;1"></animate></g>
+    ${[[40, 1116, 0], [1404, 824, 1.7], [60, 560, 3.1]].map(([x, y, d]) => `<g fill="#ff3b47" style="filter: drop-shadow(0 0 6px #ff2a35)">
+      <ellipse cx="${x - 9}" cy="${y}" rx="6" ry="4"><animate attributeName="ry" values="4;4;0.4;4;4" keyTimes="0;0.45;0.5;0.55;1" dur="4.5s" begin="${d}s" repeatCount="indefinite"></animate></ellipse>
+      <ellipse cx="${x + 9}" cy="${y}" rx="6" ry="4"><animate attributeName="ry" values="4;4;0.4;4;4" keyTimes="0;0.45;0.5;0.55;1" dur="4.5s" begin="${d}s" repeatCount="indefinite"></animate></ellipse>
+      <animateTransform attributeName="transform" type="translate" values="0 0;6 0;0 0;-5 1;0 0" dur="7s" begin="${d}s" repeatCount="indefinite"></animateTransform></g>`).join('')}
+  </svg>
+  <svg class="layer roots" aria-hidden="true" viewBox="0 0 1440 380" preserveAspectRatio="xMidYMin slice">
+    <g fill="none" stroke="#4a2a1a" stroke-linecap="round">
+      <path d="M90 0 C 96 60, 70 110, 84 180 M84 120 c -20 20, -26 40, -40 50" stroke-width="6"></path>
+      <path d="M250 0 C 240 50, 270 90, 256 150" stroke-width="4"></path>
+      <path d="M420 0 C 430 80, 400 140, 420 240 M418 170 c 18 14, 22 30, 34 36" stroke-width="7"></path>
+      <path d="M600 0 C 590 60, 620 120, 604 210" stroke-width="5"></path>
+      <path d="M1000 0 C 1010 70, 980 150, 996 260 M996 180 c -16 12, -20 28, -34 34" stroke-width="7"></path>
+      <path d="M1160 0 C 1150 60, 1180 100, 1166 170" stroke-width="4"></path>
+      <path d="M1330 0 C 1340 90, 1310 150, 1326 230" stroke-width="6"></path>
+    </g>
+  </svg>
+  ${[[17, 0], [43, 1.3], [71, 2.2], [88, 0.7]].map(([x, d]) => `<span class="layer drip" style="left: ${x}%; top: 304px; --fall: 210px; animation-delay: ${d}s"></span>`).join('')}`;
+}
+
+function chamber() {
+  return `
+  <div class="chamber" id="chamber">
+    <div class="lanternlight"></div>
+    <div class="lantern" aria-hidden="true"><svg width="60" height="180" viewBox="0 0 60 180">
+      <path d="M30 0 V 100" stroke="#3a2a20" stroke-width="2"></path>
+      <path d="M22 100 h16 l 4 8 h-24 Z" fill="#2a1a12"></path>
+      <path d="M18 108 h24 l -3 46 h-18 Z" fill="rgba(255, 190, 110, 0.18)" stroke="#2a1a12" stroke-width="3"></path>
+      <path class="flame" d="M30 146 C 22 138, 26 128, 30 120 C 34 128, 38 138, 30 146 Z" fill="#ffb347"></path>
+      <path class="flame" d="M30 144 C 26 139, 28 133, 30 128 C 32 133, 34 139, 30 144 Z" fill="#fff1c0"></path>
+      <path d="M16 154 h28 l -2 6 h-24 Z" fill="#2a1a12"></path></svg></div>
+    <div class="sign">
+      <svg class="ropes" aria-hidden="true" viewBox="0 0 620 70" preserveAspectRatio="none"><path d="M120 0 C 118 30, 126 50, 120 70 M500 0 C 502 30, 494 50, 500 70" stroke="#6a4a2a" stroke-width="4" fill="none"></path></svg>
+      <div class="plank">
+        <p class="salt rough" style="margin: 0; font-family: var(--salt); font-size: clamp(34px, 6vw, 64px); line-height: 1.1; color: #e0242f; text-shadow: 3px 3px 0 #1a0a06; animation: throb 2.4s ease-in-out infinite">coming soon</p>
+        <p>fresh drops getting dug up. check the tags below.</p>
+        <svg class="paintdrips" aria-hidden="true" viewBox="0 0 620 40" preserveAspectRatio="none"><rect x="110" y="0" width="7" height="34" rx="3.5" fill="#b3121b"></rect><rect x="250" y="0" width="5" height="24" rx="2.5" fill="#b3121b"></rect><rect x="400" y="0" width="8" height="38" rx="4" fill="#b3121b"></rect><rect x="520" y="0" width="5" height="20" rx="2.5" fill="#b3121b"></rect></svg>
       </div>
-      <span class="knob" style="right: 70px"></span><span class="knob" style="right: 100px"></span><span class="led"></span>
-      <div class="scuff"></div>
     </div>
-    <div class="stand"></div>
-    <div class="desk"></div>
+    <div class="tags" id="dropsList" aria-live="polite"><p class="empty-tag">digging up the drops…</p></div>
   </div>`;
 }
 
-// rain + sparks + dust on one canvas
-function startFx(canvas, lab) {
+// rain on the graveyard, dirt crumbling from the ceiling, glowing spores drifting underground
+function startFx(canvas, root, chamberEl) {
   const ctx = canvas.getContext('2d');
-  let w, h, raf, dpr = Math.min(2, devicePixelRatio || 1);
-  const rain = [], dust = [], sparks = [];
-  const size = () => { w = lab.clientWidth; h = lab.clientHeight; canvas.width = w * dpr; canvas.height = h * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); };
+  let w, h, raf;
+  const dpr = Math.min(2, devicePixelRatio || 1), SURFACE = 300;
+  const rain = [], spores = [], crumbs = [];
+  const size = () => { w = root.clientWidth; h = root.clientHeight; canvas.width = w * dpr; canvas.height = h * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); };
   size();
-  const ro = new ResizeObserver(size); ro.observe(lab);
-  for (let i = 0; i < 160; i++) rain.push({ x: Math.random() * 1.2, y: Math.random(), v: 0.9 + Math.random() * 0.8, l: 10 + Math.random() * 18 });
-  for (let i = 0; i < 50; i++) dust.push({ x: Math.random(), y: Math.random(), vx: (Math.random() - 0.5) * 0.0003, vy: -0.0002 - Math.random() * 0.0003, r: 0.6 + Math.random() * 1.6 });
-  // the broken cable end that sparks (matches the cable ending near 470,480 in the 1440x900 cables layer)
-  const spark = () => {
-    const sx = w * (470 / 1440), sy = h * (480 / 900);
-    const n = 14 + Math.random() * 20;
-    for (let i = 0; i < n; i++) sparks.push({ x: sx, y: sy, vx: (Math.random() - 0.3) * 6, vy: -Math.random() * 6, life: 1 });
-  };
-  let nextSpark = performance.now() + 1500, last = performance.now();
+  const ro = new ResizeObserver(size); ro.observe(root);
+  for (let i = 0; i < 140; i++) rain.push({ x: Math.random() * 1.2, y: Math.random() * SURFACE, v: 6 + Math.random() * 5, l: 8 + Math.random() * 12 });
+  for (let i = 0; i < 46; i++) spores.push({ x: Math.random(), y: SURFACE + Math.random() * 1000, a: Math.random() * 6.28, s: 0.2 + Math.random() * 0.5, r: 1 + Math.random() * 2.2, p: Math.random() * 6.28 });
+  const crumble = n => { for (let i = 0; i < n; i++) crumbs.push({ x: Math.random() * w, y: SURFACE + 4 + Math.random() * 12, vx: (Math.random() - 0.5) * 0.6, vy: Math.random() * 1.5, r: 1 + Math.random() * 2.5 }); };
+  let nextCrumb = 0, nextQuake = performance.now() + 7000, last = performance.now();
   const tick = t => {
     const dt = Math.min(50, t - last) / 16.7; last = t;
     ctx.clearRect(0, 0, w, h);
-    // rain: thin slanted streaks
-    ctx.strokeStyle = 'rgba(190, 200, 215, 0.22)'; ctx.lineWidth = 1;
-    ctx.beginPath();
+    ctx.strokeStyle = 'rgba(200, 190, 210, 0.3)'; ctx.lineWidth = 1; ctx.beginPath();
     for (const r of rain) {
-      r.y += 0.012 * r.v * dt; r.x -= 0.0025 * r.v * dt;
-      if (r.y > 1) { r.y = -0.05; r.x = Math.random() * 1.2; }
-      const x = r.x * w, y = r.y * h;
-      ctx.moveTo(x, y); ctx.lineTo(x - r.l * 0.25, y + r.l);
+      r.y += r.v * dt; r.x -= 0.0015 * dt;
+      if (r.y > SURFACE - 6) { r.y = -10; r.x = Math.random() * 1.2; }
+      const x = r.x * w; ctx.moveTo(x, r.y); ctx.lineTo(x - 2, r.y + r.l);
     }
     ctx.stroke();
-    // dust in the light
-    for (const d of dust) {
-      d.x += d.vx * dt; d.y += d.vy * dt;
-      if (d.y < 0) { d.y = 1; d.x = Math.random(); }
-      ctx.fillStyle = 'rgba(255, 225, 210, 0.35)';
-      ctx.beginPath(); ctx.arc(d.x * w, d.y * h, d.r, 0, 7); ctx.fill();
+    for (const s of spores) {
+      s.a += 0.01 * dt; s.y -= s.s * 0.4 * dt; s.x += Math.sin(s.a) * 0.0004 * dt; s.p += 0.05 * dt;
+      if (s.y < SURFACE + 10) { s.y = h - 10; s.x = Math.random(); }
+      ctx.fillStyle = `rgba(255, 150, 80, ${0.35 + 0.35 * Math.sin(s.p)})`; ctx.shadowColor = 'rgba(255, 120, 60, 0.9)'; ctx.shadowBlur = 8;
+      ctx.beginPath(); ctx.arc(s.x * w, s.y, s.r, 0, 6.29); ctx.fill();
     }
-    // sparks
-    if (t > nextSpark) { spark(); nextSpark = t + 1200 + Math.random() * 3800; }
-    for (let i = sparks.length - 1; i >= 0; i--) {
-      const s = sparks[i];
-      s.vy += 0.25 * dt; s.x += s.vx * dt; s.y += s.vy * dt; s.life -= 0.025 * dt;
-      if (s.life <= 0) { sparks.splice(i, 1); continue; }
-      ctx.strokeStyle = `rgba(255, ${180 + Math.random() * 60 | 0}, 120, ${s.life})`; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(s.x - s.vx * 1.5, s.y - s.vy * 1.5); ctx.stroke();
+    ctx.shadowBlur = 0;
+    if (t > nextCrumb) { crumble(1 + (Math.random() * 3 | 0)); nextCrumb = t + 120 + Math.random() * 300; }
+    if (t > nextQuake) { // something big is digging nearby
+      chamberEl.classList.remove('shake'); void chamberEl.offsetWidth; chamberEl.classList.add('shake');
+      crumble(60);
+      nextQuake = t + 9000 + Math.random() * 8000;
+    }
+    ctx.fillStyle = '#5a3a28';
+    for (let i = crumbs.length - 1; i >= 0; i--) {
+      const c = crumbs[i];
+      c.vy += 0.12 * dt; c.x += c.vx * dt; c.y += c.vy * dt;
+      if (c.y > h) { crumbs.splice(i, 1); continue; }
+      ctx.fillRect(c.x, c.y, c.r, c.r);
     }
     raf = requestAnimationFrame(tick);
   };
@@ -151,55 +172,34 @@ function startFx(canvas, lab) {
   return () => { cancelAnimationFrame(raf); ro.disconnect(); };
 }
 
-// jagged electric arcs between the jar's electrodes, through the brain
-function startArcs(root) {
-  const arcs = root.querySelectorAll('.arc');
-  const bolt = (x1, y1, x2, y2) => {
-    const pts = [[x1, y1]], n = 9;
-    for (let i = 1; i < n; i++) pts.push([x1 + (x2 - x1) * i / n + (Math.random() - 0.5) * 6, y1 + (y2 - y1) * i / n + (Math.random() - 0.5) * 26]);
-    pts.push([x2, y2]);
-    return pts.map(p => p.join(',')).join(' ');
-  };
-  const id = setInterval(() => {
-    const on = Math.random() < 0.45;
-    arcs.forEach((a, i) => { a.setAttribute('points', on ? bolt(36, 100, 174, 100 + (i ? 6 : -4)) : ''); });
-    root.querySelector('#linkState').textContent = on ? 'SURGE' : 'online';
-  }, 110);
-  return () => clearInterval(id);
-}
-
-// a bright bar that tears across the screen now and then
-function startTear(root) {
-  const bar = root.querySelector('.tearbar'), screen = root.querySelector('#dropScreen');
-  const id = setInterval(() => {
-    if (Math.random() < 0.25) {
-      bar.setAttribute('y', String(Math.random() * 100));
-      screen.style.transform = `translateX(${(Math.random() - 0.5) * 8}px)`;
-      setTimeout(() => { screen.style.transform = ''; bar.setAttribute('y', '-10'); }, 90);
-    }
-  }, 600);
-  return () => clearInterval(id);
-}
-
 export function renderDrops(view, api) {
-  view.innerHTML = `<section class="lab" aria-labelledby="dropsTitle"><h2 id="dropsTitle" class="sr">Upcoming drops</h2>${sceneHtml()}${rigHtml()}</section>`;
-  const lab = view.querySelector('.lab');
+  view.innerHTML = `<section class="burrow" aria-labelledby="dropsTitle"><h1 id="dropsTitle" class="sr">Upcoming drops</h1>${surface()}${underground()}${chamber()}<canvas class="fx" aria-hidden="true"></canvas></section>`;
+  const root = view.querySelector('.burrow');
   const list = view.querySelector('#dropsList');
   const stops = [];
-  if (!reduced()) {
-    stops.push(startFx(lab.querySelector('canvas.fx'), lab), startArcs(lab), startTear(lab));
-  }
-  let drops = [];
+  if (!reduced()) stops.push(startFx(root.querySelector('canvas.fx'), root, root.querySelector('#chamber')));
+  let drops = null, shown = '';
+  const cdHtml = cd => cd ? cd.split(' ').map(p => `<span>${esc(p)}</span>`).join('') : '<span>OUT NOW</span>';
+  // builds the tags once (so their swinging isn't restarted), then only the countdowns tick
   const paint = () => {
+    if (!drops) return;
     const now = Date.now();
     const soon = drops.filter(d => d.dropAt > now - 864e5).sort((a, b) => a.dropAt - b.dropAt);
-    if (!soon.length) { list.innerHTML = `<li><span class="t">no drops loaded yet. the brain is thinking<span class="cursor"></span></span><span class="sub">check back soon.</span></li>`; return; }
-    list.innerHTML = soon.map(d => {
-      const cd = countdown(d.dropAt, now);
-      return `<li><span class="t">${esc(d.title)}</span><span class="cd">${cd ? esc(cd) : 'OUT NOW'}</span><span class="sub">[${TYPE[d.type] || 'DROP'}] ${esc(when(d.dropAt))}${d.note ? ' — ' + esc(d.note) : ''}</span></li>`;
-    }).join('');
+    const key = soon.map(d => d.id + (countdown(d.dropAt, now) ? '' : '!')).join(',');
+    if (key !== shown) {
+      shown = key;
+      list.innerHTML = !soon.length ? '<p class="empty-tag">nothing buried here yet. check back soon.</p>' : soon.map((d, i) => {
+        const cd = countdown(d.dropAt, now);
+        return `<article class="tagcard${cd ? '' : ' out'}" style="--r: ${[-2.5, 2, -1, 3, -3, 1.5][i % 6]}deg"><span class="nail"></span>
+          <div class="type">${TYPE[d.type] || 'DROP'}</div><h3>${esc(d.title)}</h3><div class="when">${esc(when(d.dropAt))}</div>
+          <div class="cd" data-at="${d.dropAt}">${cdHtml(cd)}</div>
+          ${d.note ? `<div class="tnote">${esc(d.note)}</div>` : ''}</article>`;
+      }).join('');
+      return;
+    }
+    list.querySelectorAll('.cd[data-at]').forEach(el => { el.innerHTML = cdHtml(countdown(Number(el.dataset.at), now)); });
   };
-  api.drops().then(d => { drops = d; paint(); }).catch(() => { list.innerHTML = `<li><span class="t">signal lost. refresh to reconnect<span class="cursor"></span></span></li>`; });
+  api.drops().then(d => { drops = d; paint(); }).catch(() => { list.innerHTML = '<p class="empty-tag">the tunnel caved in. refresh to dig again.</p>'; });
   const clock = setInterval(paint, 1000);
   stops.push(() => clearInterval(clock));
   return () => stops.forEach(s => s());
