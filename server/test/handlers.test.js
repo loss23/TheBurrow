@@ -28,6 +28,13 @@ function setup() {
     const tok = opts.headers['X-Shopify-Access-Token'];
     const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
     if (url.includes('nostore')) return reply(404, {});
+    if (url.includes('/products.json')) {
+      if (url.includes('locked')) return { ok: false, status: 401, url, json: async () => ({}) };
+      const num = gid => Number(gid.split('/').pop());
+      return reply(200, { products: shop.products.map(p => ({ id: num(p.id), title: p.title, handle: p.title.toLowerCase().replace(/\s+/g, '-'), body_html: '<p>' + (p.description || '') + '</p>', product_type: p.productType, tags: p.tags,
+        images: p.featuredMedia ? [{ src: p.featuredMedia.preview.image.url }] : [], variants: p.variants.nodes.map(v => ({ id: num(v.id), title: v.title, price: v.price, available: v.availableForSale })) })) });
+    }
+    if (url.endsWith('/meta.json')) return reply(200, { name: 'Grave Goods', currency: 'USD', myshopify_domain: 'grave-goods.myshopify.com' });
     if (url.endsWith('/admin/oauth/access_token')) {
       const f = new URLSearchParams(opts.body);
       if (url.includes('other-org')) return reply(400, { error: 'shop_not_permitted' });
@@ -202,7 +209,7 @@ test('shopify: connect needs an admin token with the right permissions; everythi
   const t = setup();
   await assert.rejects(t.h.saveListing(seller, beat), /Connect your Shopify store/);
   await assert.rejects(t.h.connectShopify(seller, { domain: 'grave-goods.myshopify.com', token: 'storefronttoken12345678' }), /Admin API access token/);
-  await assert.rejects(t.h.connectShopify(seller, { domain: 'grave-goods.myshopify.com' }), /Client ID/);
+  await assert.rejects(t.h.connectShopify(seller, { domain: 'grave-goods.myshopify.com', clientId: 'cid0123456789abcdef' }), /Client secret/);
   await assert.rejects(t.h.connectShopify(seller, { domain: 'grave.com', token: SHOP.token }), /myshopify\.com/);
   await assert.rejects(t.h.connectShopify(seller, { ...SHOP, token: 'shpat_wrongtoken123456789' }), /didn’t accept/);
   await assert.rejects(t.h.connectShopify(seller, { domain: 'nostore.myshopify.com', token: SHOP.token }), /No Shopify store/);
@@ -272,4 +279,37 @@ test('shopify Dev Dashboard apps: Client ID + secret become 24-hour tokens that 
   assert.equal(t.shop.grants, grants + 1); // expired token refreshed
   assert.ok(t.db.read('usersPrivate/sel').shopify.tokenExp > Date.now());
   assert.equal(JSON.stringify(await t.h.me(seller)).includes('shpss_'), false);
+});
+
+test('shopify simple setup: just the store address; merch imports, Stripe takes payment, seller fulfils', async () => {
+  const t = setup();
+  await assert.rejects(t.h.connectShopify(seller, { domain: 'not a store' }), /store address/);
+  await assert.rejects(t.h.connectShopify(seller, { domain: 'localhost' }), /store address/);
+  await assert.rejects(t.h.connectShopify(seller, { domain: 'nostore.com' }), /No Shopify store/);
+  await assert.rejects(t.h.connectShopify(seller, { domain: 'locked.com' }), /won’t share its products/);
+  const info = await t.h.connectShopify(seller, { domain: 'https://www.GraveGoods.com/collections/all' });
+  assert.equal(info.domain, 'www.gravegoods.com');
+  assert.equal(info.shopName, 'Grave Goods');
+  assert.equal(info.autoOrders, false);
+  assert.equal(info.synced, 2);
+  const tee = t.db.read('listings/shp_sel_1');
+  assert.equal(tee.title, 'Grave Tee');
+  assert.equal(tee.description, 'soft');
+  assert.deepEqual(tee.unavailable, ['M']);
+  assert.equal(tee.shopifyVariants.S, 'gid://shopify/ProductVariant/11');
+  await t.h.connectOnboard(seller);
+  await t.h.syncAccount({ id: 'acct_1', details_submitted: true, charges_enabled: true, metadata: { burrow_uid: 'sel' } });
+  const { id } = await t.h.saveListing(seller, beat);
+  assert.equal(t.db.read(`listings/${id}`).active, true);
+  // live stock is checked against the public store
+  await assert.rejects(t.h.checkout(buyer, { items: [{ id: 'shp_sel_1', size: 'M' }] }), /sold out/);
+  const r = await t.h.checkout(buyer, { items: [{ id: 'shp_sel_1', size: 'S' }] });
+  const s = t.stripe.calls.sessions.at(-1);
+  assert.equal(s.payment_intent_data.application_fee_amount, 125); // 5%
+  assert.equal(await t.h.handleEvent({ type: 'checkout.session.completed', account: 'acct_1', data: { object: { id: s.id, payment_status: 'paid', amount_total: 2500, metadata: s.metadata } } }), 'paid');
+  assert.equal(t.shop.orders.length, 0);
+  assert.equal(t.db.read(`orders/${r.orderId}`).shopify.status, 'manual');
+  // a price change in Shopify blocks checkout until the next sync
+  t.shop.products[0].variants.nodes[0].price = '26.00';
+  await assert.rejects(t.h.checkout(buyer, { items: [{ id: 'shp_sel_1', size: 'S' }] }), /price of “Grave Tee” changed/);
 });

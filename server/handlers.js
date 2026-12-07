@@ -56,8 +56,9 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     const [pub, priv] = await Promise.all([get(owner === 'official' ? 'config/officialShop' : `users/${owner}`), get(credPath(owner))]);
     const info = owner === 'official' ? pub : pub?.shopify;
     const cred = owner === 'official' ? priv : priv?.shopify;
-    if (!info || !(cred?.token || (cred?.clientId && cred?.clientSecret))) return null;
-    return { ...info, cred, credOwner: owner, official: owner === 'official', owner };
+    if (!info?.domain) return null;
+    const api = cred?.token || (cred?.clientId && cred?.clientSecret) ? cred : null;
+    return { ...info, cred: api, credOwner: owner, official: owner === 'official', owner };
   }
 
   // Dev Dashboard apps: swap Client ID + secret for an access token (lasts 24 hours)
@@ -90,8 +91,34 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     return t.accessToken;
   }
 
+  // the simple setup: read products from the store's public storefront (no Shopify app needed)
+  // Shopify storefronts turn away requests without a user agent
+  const UA = { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0 (compatible; TheBurrow/1.0; +https://loss23.github.io/TheBurrow)' };
+  async function storefrontProducts(domain) {
+    const out = [];
+    for (let page = 1; page <= 4; page++) {
+      let res;
+      try { res = await fetchFn(`https://${domain}/products.json?limit=250&page=${page}`, { headers: UA, redirect: 'follow' }); }
+      catch { fail('failed-precondition', 'Couldn’t reach that store. Check the address.'); }
+      if (res.status === 401 || res.status === 403 || /\/password/.test(res.url || '')) fail('failed-precondition', 'That store won’t share its products. If it has a password page, turn it off in Shopify (Online Store → Preferences). Otherwise try your store’s main web address, like yourbrand.com.');
+      if (res.status === 429) fail('resource-exhausted', 'Shopify is busy. Try again in a minute.');
+      const body = res.ok ? await res.json().catch(() => null) : null;
+      if (!body || !Array.isArray(body.products)) fail('invalid-argument', 'No Shopify store found at that address. Use the address of your online store, like your-store.myshopify.com.');
+      out.push(...body.products.map(L.productFromStorefront).filter(p => !p.isGiftCard));
+      if (body.products.length < 250) break;
+    }
+    return out;
+  }
+  async function storefrontInfo(domain) {
+    try {
+      const res = await fetchFn(`https://${domain}/meta.json`, { headers: UA });
+      const m = res.ok ? await res.json() : {};
+      return { name: m.name || null, currency: m.currency || null, myshopify: m.myshopify_domain || null };
+    } catch { return {}; }
+  }
+
   async function shopGraphQL(store, query, variables) {
-    const domain = store.domain, token = store.token || await tokenFor(store);
+    const domain = store.apiDomain || store.domain, token = store.token || await tokenFor(store);
     let res;
     try {
       res = await fetchFn(`https://${domain}/admin/api/${SHOP_API}/graphql.json`, {
@@ -111,6 +138,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
   const PRODUCT_FIELDS = 'id title description productType tags isGiftCard status featuredMedia { preview { image { url(transform: { maxWidth: 1000 }) } } } variants(first: 30) { nodes { id title price availableForSale } }';
 
   async function shopProducts(store) {
+    if (!store.cred) return storefrontProducts(store.domain);
     const out = [];
     let after = null;
     for (let page = 0; page < 5; page++) {
@@ -171,6 +199,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     if (official && !isAdmin(user)) fail('permission-denied', 'Only The Burrow’s admins can connect the official store.');
     const c = L.checkShopify(data);
     if (c.error) fail('invalid-argument', c.error);
+    if (!c.shop.token && !c.shop.clientId) return connectStorefront(user, official, c.shop.domain);
     let cred;
     if (c.shop.token) cred = { token: c.shop.token };
     else {
@@ -182,7 +211,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     const has = s => scopes.has(s) || (s.startsWith('read_') && scopes.has('write_' + s.slice(5)));
     const missing = L.SHOPIFY_SCOPES.filter(s => !has(s));
     if (missing.length) fail('invalid-argument', `Your Shopify app is missing these permissions: ${missing.join(', ')}. Add them to the app’s access scopes, release a new version, approve it on your store, then connect again.`);
-    const info = { domain: c.shop.domain, shopName: String(d.shop?.name || c.shop.domain).slice(0, 80), currency: d.shop?.currencyCode || null, connectedAt: now() };
+    const info = { domain: c.shop.domain, apiDomain: c.shop.domain, autoOrders: true, shopName: String(d.shop?.name || c.shop.domain).slice(0, 80), currency: d.shop?.currencyCode || null, connectedAt: now() };
     if (official) {
       await db.doc('config/officialShop').set({ ...info, by: user.uid });
       await db.doc('configPrivate/officialShop').set(cred);
@@ -190,6 +219,24 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     } else {
       await db.doc(`users/${user.uid}`).set({ shopify: info, shopifyConnected: true, updatedAt: ts() }, { merge: true });
       await db.doc(`usersPrivate/${user.uid}`).set({ shopify: cred }, { merge: true });
+      const u = await get(`users/${user.uid}`);
+      await refreshListings(['sellerId', '==', user.uid], { shop: true, payoutsReady: !!u?.payoutsReady });
+    }
+    const sync = await syncStore(official ? 'official' : user.uid);
+    return { ...info, ...sync };
+  }
+
+  async function connectStorefront(user, official, domain) {
+    await storefrontProducts(domain); // checks the store is reachable and public
+    const m = await storefrontInfo(domain);
+    const info = { domain, apiDomain: m.myshopify || null, autoOrders: false, shopName: String(m.name || domain).slice(0, 80), currency: m.currency || null, connectedAt: now() };
+    if (official) {
+      await db.doc('config/officialShop').set({ ...info, by: user.uid });
+      await db.doc('configPrivate/officialShop').set({});
+      await refreshListings(['official', '==', true], { shop: true, payoutsReady: true });
+    } else {
+      await db.doc(`users/${user.uid}`).set({ shopify: info, shopifyConnected: true, updatedAt: ts() }, { merge: true });
+      await db.doc(`usersPrivate/${user.uid}`).set({ shopify: null }, { merge: true });
       const u = await get(`users/${user.uid}`);
       await refreshListings(['sellerId', '==', user.uid], { shop: true, payoutsReady: !!u?.payoutsReady });
     }
@@ -248,6 +295,14 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
   // an order already sent is never sent twice.
   async function pushToShopify(orderId) {
     const ref = db.doc(`orders/${orderId}`);
+    const first = await get(`orders/${orderId}`);
+    if (!first) return 'skipped';
+    const store0 = await storeOf(first.official ? 'official' : first.sellerId);
+    if (store0 && !store0.cred) {
+      // simple setup: no Shopify app, so the seller fulfils from their Sales list
+      if (!first.shopify) await ref.update({ shopify: { status: 'manual', at: now() } });
+      return 'manual';
+    }
     const claimed = await db.runTransaction(async tx => {
       const s = await tx.get(ref);
       if (!s.exists) return null;
@@ -304,8 +359,10 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     if (!ids.length) return;
     const store = await storeOf(owner);
     if (!store) fail('failed-precondition', 'This seller’s Shopify store isn’t connected right now.');
-    const d = await shopGraphQL(store, 'query($ids: [ID!]!) { nodes(ids: $ids) { ... on ProductVariant { id availableForSale price } } }', { ids });
-    const live = Object.fromEntries((d.nodes || []).filter(Boolean).map(v => [v.id, v]));
+    let nodes;
+    if (store.cred) nodes = (await shopGraphQL(store, 'query($ids: [ID!]!) { nodes(ids: $ids) { ... on ProductVariant { id availableForSale price } } }', { ids })).nodes;
+    else nodes = (await storefrontProducts(store.domain)).flatMap(p => p.variants.nodes);
+    const live = Object.fromEntries((nodes || []).filter(Boolean).map(v => [v.id, v]));
     for (const line of q.lines) {
       const gid = listings[line.id]?.shopifyVariants?.[line.size || ''];
       if (!gid) continue;

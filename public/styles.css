@@ -414,3 +414,6 @@ section.block + section.block::before { content: ''; display: block; height: 36p
   .sechead p { padding: 8px 16px 10px; }
 }
 @media (prefers-reduced-motion: reduce) { .cash { display: none; } }
+
+.form.shopform { grid-template-columns: 1fr auto; align-items: end; }
+@media (max-width: 640px) { .form.shopform { grid-template-columns: 1fr; } .form.shopform .btn { width: 100%; } }

@@ -312,13 +312,21 @@ function shopPanel(me, official) {
   const box = $(official ? '#officialShopPanel' : '#shopPanel');
   const shop = official ? me.officialShop : me.shopify;
   const title = official ? 'Admin: The Burrow’s Shopify store' : 'Shopify store';
+  const after = async r => { toast(`Connected ${r.shopName}. Imported ${r.synced} merch item${r.synced === 1 ? '' : 's'}.`); await api.refreshProfile(); sell(); };
   if (shop) {
     box.innerHTML = `<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between">
       <div><h3 class="hd" style="margin: 0; font-size: 26px">${title}</h3>
         <p class="dim" style="margin: 4px 0 0">Connected: <b style="color: var(--ink)">${esc(shop.shopName)}</b> (${esc(shop.domain)})</p>
-        <p class="dim" style="margin: 2px 0 0; font-size: 16px">${shop.merchCount ?? 0} merch item${shop.merchCount === 1 ? '' : 's'} imported · synced ${ago(shop.syncedAt)} · syncs every hour · every sale is created as an order in this store</p></div>
+        <p class="dim" style="margin: 2px 0 0; font-size: 16px">${shop.merchCount ?? 0} merch item${shop.merchCount === 1 ? '' : 's'} imported · synced ${ago(shop.syncedAt)} · syncs every hour${shop.autoOrders ? ' · every sale is created as an order in this store' : ''}</p></div>
       <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center"><span class="pill ok">connected</span>
-        <button type="button" class="btn small" data-sync>Sync now</button><button type="button" class="btn small" data-disc>Disconnect</button></div></div>`;
+        <button type="button" class="btn small" data-sync>Sync now</button><button type="button" class="btn small" data-disc>Disconnect</button></div></div>
+    ${shop.autoOrders ? '' : `<details style="margin-top: 14px"><summary class="dim" style="cursor: pointer; font-size: 17px">Optional: put each sale into Shopify as an order automatically</summary>
+      <p class="dim" style="font-size: 16px; margin: 8px 0">Without this, sales show in your Sales list here and you ship them yourself. To have them land in Shopify too, make an app in Shopify’s <b>Dev Dashboard</b> (Shopify admin → Settings → Apps → Develop apps) with the scopes <b>write_orders</b> and <b>read_products</b>, install it on your store, then paste its Client ID and Client secret.</p>
+      <form class="form" data-autoform>
+        <label class="full">myshopify.com address<input name="domain" value="${esc(shop.apiDomain || (/\.myshopify\.com$/.test(shop.domain) ? shop.domain : ''))}" placeholder="your-store.myshopify.com" autocapitalize="off" spellcheck="false" required></label>
+        <label>Client ID<input name="clientId" autocapitalize="off" spellcheck="false" autocomplete="off" required></label>
+        <label>Client secret<input name="clientSecret" type="password" autocapitalize="off" spellcheck="false" autocomplete="off" required></label>
+        <div class="full"><button class="btn small">Turn on automatic orders</button></div></form></details>`}`;
     box.querySelector('[data-sync]').onclick = e => busy(e.currentTarget, async () => {
       const r = await call('syncShopify', { official });
       toast(`Synced ${r.synced} merch item${r.synced === 1 ? '' : 's'}${r.removed ? `, ${r.removed} removed` : ''}.`);
@@ -328,43 +336,23 @@ function shopPanel(me, official) {
       if (!confirm(official ? 'Disconnect The Burrow’s store? Official items come down until you reconnect.' : 'Disconnect your store? Everything you sell comes down until you reconnect.')) return;
       busy(e.currentTarget, async () => { await call('disconnectShopify', { official }); toast('Disconnected.'); await api.refreshProfile(); sell(); });
     };
+    const af = box.querySelector('[data-autoform]');
+    if (af) af.onsubmit = e => {
+      e.preventDefault();
+      busy(e.submitter, async () => after(await call('connectShopify', { domain: af.domain.value, clientId: af.clientId.value, clientSecret: af.clientSecret.value, official })));
+    };
     return;
   }
   box.innerHTML = `<h3 class="hd" style="margin: 0; font-size: 26px">${title}</h3>
-    <p class="dim" style="margin: 4px 0 12px">${official ? 'Required for official drops.' : 'Required to sell.'} Your merch is imported from Shopify automatically, beats and songs link to a Shopify product, and every sale shows up as an order in your Shopify admin. Buyers still pay here through Stripe.</p>
-    <details ${official ? '' : 'open'}><summary class="hd" style="cursor: pointer; font-size: 18px">How to connect (about 5 minutes)</summary>
-      <ol style="margin: 10px 0 14px; padding-left: 22px; line-height: 1.6">
-        <li>In Shopify admin open <b>Settings → Apps → Develop apps</b> and press <b>Build apps in Dev Dashboard</b> (or go to <b>dev.shopify.com</b>). Press <b>Create app</b> and name it “The Burrow”.</li>
-        <li>In the app’s version settings, set the App URL to <b>https://shopify.dev/apps/default-app-home</b>, add the access scopes <b>write_orders</b> and <b>read_products</b>, and <b>release</b> the version.</li>
-        <li>From the app’s home, <b>install</b> it on your store and approve the permissions.</li>
-        <li>Open the app’s <b>Settings</b> and copy the <b>Client ID</b> and <b>Client secret</b> into the boxes below. Your store address is the <b>myshopify.com</b> one under <b>Settings → Domains</b>.</li>
-      </ol>
-      <p class="dim" style="font-size: 16px; margin: 0 0 8px">Make the app from the same Shopify account that owns the store, or Shopify won’t let it connect. The secret stays on The Burrow’s server and is never shown again. To cut access, uninstall the app in Shopify.</p>
-      <p class="dim" style="font-size: 16px; margin: 0 0 12px">Tag beat and song products “beat” or “song” in Shopify so they aren’t imported as merch.</p></details>
-    <form class="form" data-shopform>
-      <label class="full">Store address<input name="domain" placeholder="your-store.myshopify.com" autocapitalize="off" spellcheck="false" required></label>
-      <label data-mode="new">Client ID<input name="clientId" autocapitalize="off" spellcheck="false" autocomplete="off"></label>
-      <label data-mode="new">Client secret<input name="clientSecret" type="password" autocapitalize="off" spellcheck="false" autocomplete="off"></label>
-      <label data-mode="old" class="full" hidden>Admin API access token (older apps made in Shopify admin)<input name="token" type="password" placeholder="shpat_…" autocapitalize="off" spellcheck="false" autocomplete="off"></label>
-      <div class="full" style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center"><button class="btn red">Connect store</button>
-        <button type="button" class="linkbtn" data-switch>I have an older app with a shpat_ token</button></div></form>`;
+    <p class="dim" style="margin: 4px 0 12px">${official ? 'Required for official drops.' : 'Required to sell.'} Type your store’s address and your merch comes in automatically. Buyers pay here through Stripe.</p>
+    <form class="form shopform" data-shopform>
+      <label>Store address<input name="domain" placeholder="your-store.myshopify.com" autocapitalize="off" spellcheck="false" required></label>
+      <div><button class="btn red">Connect store</button></div></form>
+    <p class="dim" style="font-size: 15px; margin: 10px 0 0">Your store needs to be open (no password page). Products tagged “beat” or “song” aren’t imported as merch.</p>`;
   const sf = box.querySelector('[data-shopform]');
-  let oldMode = false;
-  sf.querySelector('[data-switch]').onclick = e => {
-    oldMode = !oldMode;
-    sf.querySelectorAll('[data-mode="new"]').forEach(x => { x.hidden = oldMode; });
-    sf.querySelector('[data-mode="old"]').hidden = !oldMode;
-    e.currentTarget.textContent = oldMode ? 'Use a Client ID and secret instead' : 'I have an older app with a shpat_ token';
-  };
-  box.querySelector('[data-shopform]').onsubmit = e => {
+  sf.onsubmit = e => {
     e.preventDefault();
-    const f = e.target;
-    busy(e.submitter, async () => {
-      const r = await call('connectShopify', oldMode ? { domain: f.domain.value, token: f.token.value, official } : { domain: f.domain.value, clientId: f.clientId.value, clientSecret: f.clientSecret.value, official });
-      f.reset();
-      toast(`Connected ${r.shopName}. Imported ${r.synced} merch item${r.synced === 1 ? '' : 's'}.`);
-      await api.refreshProfile(); sell();
-    });
+    busy(e.submitter, async () => after(await call('connectShopify', { domain: sf.domain.value, official })));
   };
 }
 
@@ -379,7 +367,7 @@ function listingForm(me, l) {
   const type = l?.type === 'song' ? 'song' : 'beat';
   const link = l?.shopifyVariants?.[''] || '';
   box.innerHTML = `<form class="form" id="lf">
-    <p class="full dim" style="margin: 0; font-size: 16px">Merch comes in from your Shopify store automatically. Beats and songs need their audio here and a matching product in Shopify, so each sale is recorded there.</p>
+    <p class="full dim" style="margin: 0; font-size: 16px">Merch comes in from your Shopify store automatically. Beats and songs need their audio here and a matching product in your Shopify store.</p>
     <label>Type<select name="type" ${l ? 'disabled' : ''}>${[['beat', 'Beat'], ['song', 'Song']].map(([v, t]) => `<option value="${v}" ${type === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
     <label class="full">Shopify product (required)<select name="shopify" required><option value="">${link ? 'loading your products…' : 'loading your products…'}</option></select></label>
     <label>Title<input name="title" maxlength="80" required value="${esc(l?.title || '')}"></label>
@@ -474,7 +462,7 @@ async function loadSales(sel, fetchFn) {
     const orders = await fetchFn();
     box.innerHTML = orders.length ? orders.map(o => `<div class="rowline"><div><span class="hd">${esc(o.lines.map(l => l.title + (l.size ? ` (${l.size})` : '') + (l.qty > 1 ? ' ×' + l.qty : '')).join(', '))}</span>
       <div class="dim" style="font-size: 17px">${money(o.total)}${o.fee ? ` · fee ${money(o.fee)}` : ''} · ${esc(o.buyerName || o.buyerEmail || 'a fan')}</div>
-      <div style="font-size: 16px; margin-top: 2px">${o.shopify?.status === 'sent' ? `<span class="pill ok">Shopify ${esc(o.shopify.name || 'order')}</span>` : o.shopify?.status === 'failed' ? `<span class="pill warn">not in Shopify yet</span> <span class="dim">${esc(o.shopify.error)}</span> <button type="button" class="linkbtn" data-resend="${esc(o.id)}">Resend to Shopify</button>` : `<span class="pill off">sending to Shopify…</span>`}</div>
+      <div style="font-size: 16px; margin-top: 2px">${o.shopify?.status === 'manual' ? '' : o.shopify?.status === 'sent' ? `<span class="pill ok">Shopify ${esc(o.shopify.name || 'order')}</span>` : o.shopify?.status === 'failed' ? `<span class="pill warn">not in Shopify yet</span> <span class="dim">${esc(o.shopify.error)}</span> <button type="button" class="linkbtn" data-resend="${esc(o.id)}">Resend to Shopify</button>` : `<span class="pill off">sending to Shopify…</span>`}</div>
       ${o.shipping ? `<div class="dim" style="font-size: 17px">ship to ${esc(o.shipping.name)}, ${esc([o.shipping.address?.line1, o.shipping.address?.line2, o.shipping.address?.city, o.shipping.address?.state, o.shipping.address?.postal_code, o.shipping.address?.country].filter(Boolean).join(', '))}</div>` : ''}</div>
       ${o.needsShipping ? (o.shipStatus === 'shipped' ? `<span class="pill ok">shipped${o.tracking ? ' · ' + esc(o.tracking) : ''}</span>` : `<form data-ship="${esc(o.id)}" style="display: flex; gap: 8px; align-items: center"><label class="sr" for="tr-${esc(o.id)}">Tracking number</label><input id="tr-${esc(o.id)}" name="tracking" placeholder="tracking # (optional)" style="width: 200px"><button class="btn small">Mark shipped</button></form>`) : '<span class="pill ok">delivered</span>'}</div>`).join('') : '<p class="dim">no sales yet.</p>';
     box.querySelectorAll('[data-resend]').forEach(b => b.onclick = () => busy(b, async () => {

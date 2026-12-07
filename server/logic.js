@@ -120,8 +120,12 @@ export const cleanShopDomain = d => String(d || '').trim().toLowerCase().replace
 export function checkShopify(d = {}) {
   const domain = cleanShopDomain(d.domain);
   if (!domain) return { error: 'Enter your store address.' };
-  if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(domain)) return { error: 'Use your store’s myshopify.com address, like your-store.myshopify.com.' };
+  if (!/^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/.test(domain) || /(^|\.)(localhost|local|internal)$/.test(domain)) return { error: 'That doesn’t look like a store address. Try something like your-store.myshopify.com or yourbrand.com.' };
   const token = String(d.token || '').trim();
+  const wantsApi = !!(token || d.clientId || d.clientSecret);
+  // the simple setup: just the store address (products are read from the public storefront)
+  if (!wantsApi) return { shop: { domain } };
+  if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(domain)) return { error: 'Automatic Shopify orders need your store’s myshopify.com address, like your-store.myshopify.com.' };
   if (token) {
     // older apps made in the Shopify admin before 2026 show a permanent shpat_ token
     if (!/^shp(at|ca)_[A-Za-z0-9]{16,80}$/.test(token)) return { error: 'That isn’t an Admin API access token (it starts with shpat_). Apps made in Shopify’s Dev Dashboard use a Client ID and secret instead.' };
@@ -211,5 +215,21 @@ export function merchFromProduct(p) {
     imageUrl: p.featuredMedia?.preview?.image?.url || null,
     shopifyProductId: p.id,
     source: 'shopify',
+  };
+}
+
+// a product from a storefront's public /products.json, in the same shape as the Admin API's
+export function productFromStorefront(p = {}) {
+  const tags = Array.isArray(p.tags) ? p.tags : String(p.tags || '').split(',');
+  return {
+    id: `gid://shopify/Product/${p.id}`,
+    handle: p.handle || '',
+    title: p.title || '',
+    description: String(p.body_html || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#39;|&rsquo;/g, '’').replace(/&quot;/g, '"'),
+    productType: p.product_type || '',
+    tags: tags.map(t => String(t).trim()).filter(Boolean),
+    isGiftCard: /gift ?card/i.test(p.product_type || ''),
+    featuredMedia: { preview: { image: { url: p.images?.[0]?.src || p.image?.src || null } } },
+    variants: { nodes: (p.variants || []).map(v => ({ id: `gid://shopify/ProductVariant/${v.id}`, title: v.title || 'Default Title', price: String(v.price), availableForSale: v.available !== false })) },
   };
 }
