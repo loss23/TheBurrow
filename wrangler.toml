@@ -26,7 +26,7 @@ APP_URL = "https://loss23.github.io/TheBurrow"
 # Other sites allowed to call the API, comma separated (localhost is always allowed)
 ALLOWED_ORIGINS = "https://loss23.github.io,https://theburrow.creynolds1126-2006.workers.dev"
 # Emails (comma separated) that can post official drops, announce upcoming drops and see official orders
-ADMIN_EMAILS = ""
+ADMIN_EMAILS = "creynolds1126.2006@gmail.com"
 
 # Secrets (set once from the repo root with `npx wrangler secret put NAME`; never commit them):
 #   FIREBASE_SERVICE_ACCOUNT  whole JSON key from Firebase → Project settings → Service accounts
