@@ -64,9 +64,11 @@ export function quote(items, listings, purchased = new Set()) {
       size = String(it.size || '');
       if (!l.sizes.includes(size)) return { error: `Pick a size for “${l.title}”.` };
     }
+    if (l.unavailable?.includes(size)) return { error: `“${l.title}”${size ? ` in ${size}` : ''} is sold out.` };
+    const unit = l.prices?.[size] ?? l.price;
     const same = lines.find(x => x.id === l.id && x.size === size);
     if (same) { if (digital) continue; same.qty += qty; }
-    else lines.push({ id: l.id, type: l.type, title: l.title, unit: l.price, qty, size });
+    else lines.push({ id: l.id, type: l.type, title: l.title, unit, qty, size });
   }
   if (!lines.length) return { error: 'Your cart is empty.' };
   // stock check after merging duplicate lines
@@ -110,15 +112,93 @@ export function countdown(at, now = Date.now()) {
   return `${d}D ${p(h)}H ${p(m)}M ${p(s)}S`;
 }
 
-// A seller's Shopify store: the myshopify.com address plus its public Storefront access token.
-// Admin tokens (shpat_ and friends) are refused: they're private and must never be shared.
+// A seller's Shopify store: the myshopify.com address plus the Admin API access token of a custom app
+// they made in their Shopify admin (scopes: write_orders, read_products). The token can change the
+// store, so it only ever lives on the server and is never sent back to a browser.
+export const SHOPIFY_SCOPES = ['write_orders', 'read_products'];
 export const cleanShopDomain = d => String(d || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
 export function checkShopify(d = {}) {
   const domain = cleanShopDomain(d.domain), token = String(d.token || '').trim();
   if (!domain) return { error: 'Enter your store address.' };
   if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(domain)) return { error: 'Use your store’s myshopify.com address, like your-store.myshopify.com.' };
-  if (!token) return { error: 'Enter your Storefront access token.' };
-  if (/^(shpat_|shpss_|shpca_|shppa_)/.test(token)) return { error: 'That’s a private Admin token. Never share it. Use the public Storefront access token instead.' };
-  if (!/^[A-Za-z0-9_-]{16,80}$/.test(token)) return { error: 'That doesn’t look like a Storefront access token.' };
+  if (!token) return { error: 'Enter the Admin API access token from your custom app.' };
+  if (!/^shp(at|ca)_[A-Za-z0-9]{16,80}$/.test(token)) return { error: 'That isn’t an Admin API access token. It starts with shpat_ and is shown once when you install your custom app.' };
   return { shop: { domain, token } };
+}
+
+// Which Shopify variant each size of a listing sells (so Shopify's inventory goes down). '' = no size.
+export function checkVariantMap(m) {
+  if (m == null || m === '') return null;
+  if (typeof m !== 'object' || Array.isArray(m)) return { error: 'Shopify product link is invalid.' };
+  const out = {};
+  for (const [size, gid] of Object.entries(m).slice(0, 20)) {
+    if (!gid) continue;
+    if (!/^gid:\/\/shopify\/ProductVariant\/\d+$/.test(String(gid))) return { error: 'Shopify product link is invalid.' };
+    out[String(size).slice(0, 12)] = String(gid);
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+// Stripe address + Burrow order -> Shopify orderCreate input.
+export function shopifyOrderInput(order, variantFor) {
+  const usd = n => ({ shopMoney: { amount: (n / 100).toFixed(2), currencyCode: 'USD' } });
+  const [firstName, ...rest] = String(order.shipping?.name || order.buyerName || '').trim().split(/\s+/);
+  const a = order.shipping?.address || {};
+  const input = {
+    lineItems: order.lines.map(l => {
+      const variantId = variantFor(l);
+      const base = { quantity: l.qty, priceSet: usd(l.unit), requiresShipping: l.type === 'merch', taxable: false };
+      return variantId ? { ...base, variantId } : { ...base, title: l.size ? `${l.title} (${l.size})` : l.title };
+    }),
+    financialStatus: 'PAID',
+    transactions: [{ kind: 'SALE', status: 'SUCCESS', gateway: 'The Burrow (Stripe)', amountSet: usd(order.total) }],
+    currency: 'USD',
+    email: order.buyerEmail || undefined,
+    tags: ['The Burrow'],
+    sourceName: 'The Burrow',
+    sourceIdentifier: order.id,
+    note: `Sold on The Burrow (order ${order.id}). Paid by card through Stripe; payout comes from Stripe, not Shopify Payments.`,
+  };
+  if (order.needsShipping && order.shipping) {
+    input.shippingAddress = {
+      firstName: firstName || undefined, lastName: rest.join(' ') || undefined,
+      address1: a.line1 || undefined, address2: a.line2 || undefined, city: a.city || undefined,
+      provinceCode: a.state || undefined, zip: a.postal_code || undefined, countryCode: a.country || undefined,
+    };
+  }
+  return input;
+}
+
+// A Shopify product (Admin API shape) -> the fields of a Burrow merch listing.
+export const DIGITAL_TAGS = ['beat', 'song'];
+export function digitalKind(p) {
+  const tags = (p.tags || []).map(t => String(t).toLowerCase());
+  const kind = String(p.productType || '').toLowerCase();
+  return DIGITAL_TAGS.find(t => tags.includes(t) || kind === t) || null;
+}
+export function merchFromProduct(p) {
+  const cents = v => Math.round(Number(v) * 100);
+  const variants = (p.variants?.nodes || []).filter(v => cents(v.price) >= MIN_PRICE).slice(0, 10);
+  if (!variants.length) return null;
+  const single = variants.length === 1 && /^default title$/i.test(variants[0].title);
+  const sizeOf = v => single ? '' : String(v.title).slice(0, 12);
+  const prices = {}, shopifyVariants = {}, unavailable = [];
+  for (const v of variants) {
+    const k = sizeOf(v);
+    prices[k] = cents(v.price);
+    shopifyVariants[k] = v.id;
+    if (!v.availableForSale) unavailable.push(k);
+  }
+  return {
+    type: 'merch',
+    title: String(p.title || '').slice(0, 80) || 'Untitled',
+    description: String(p.description || '').replace(/\s+/g, ' ').trim().slice(0, 1000),
+    price: Math.min(...Object.values(prices)),
+    sizes: single ? [] : variants.map(sizeOf),
+    prices, shopifyVariants, unavailable,
+    stock: unavailable.length === variants.length ? 0 : null,
+    imageUrl: p.featuredMedia?.preview?.image?.url || null,
+    shopifyProductId: p.id,
+    source: 'shopify',
+  };
 }

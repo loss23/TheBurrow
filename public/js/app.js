@@ -30,7 +30,7 @@ const cart = {
     const same = items.find(i => i.id === l.id && i.size === size);
     if (same && DIGITAL.has(l.type)) { toast('That’s already in your cart.'); return; }
     if (same) same.qty = Math.min(20, same.qty + qty);
-    else items.push({ id: l.id, size, qty, title: l.title, price: l.price, type: l.type, imageKey: l.imageKey || null, seller: l.official ? 'official' : l.sellerId, sellerName: l.official ? 'The Burrow' : l.sellerName });
+    else items.push({ id: l.id, size, qty, title: l.title, price: priceFor(l, size), type: l.type, imageKey: l.imageKey || null, seller: l.official ? 'official' : l.sellerId, sellerName: l.official ? 'The Burrow' : l.sellerName });
     cart.set(items); toast(`Added “${l.title}” to your cart.`);
     const c = $('#cartCount'); c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump');
   },
@@ -66,7 +66,10 @@ const ICON = {
 };
 const WAVE = '<svg class="wave" aria-hidden="true" width="200" height="36" viewBox="0 0 200 36" fill="none"><path d="M2 18 l8 -6 l6 14 l8 -20 l6 22 l8 -12 l6 6 l8 -16 l6 24 l8 -14 l6 8 l8 -10 l6 16 l8 -22 l6 18 l8 -8 l6 4 l8 -12 l6 16 l8 -6 l6 4 l8 -10 l6 8 l8 -4 l6 2 l8 -2" stroke="#5a1218" stroke-width="2.5" stroke-linejoin="round"></path></svg>';
 const X = '<svg class="x" aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M8 8 L92 92 M92 8 L8 92" stroke="#3a1418" stroke-width="1.5"></path></svg>';
-const pic = (key, label) => key ? `<img src="${esc(mediaUrl(key))}" alt="" loading="lazy">` : `${X}<span style="position: relative; background: #0f0909; padding: 2px 8px">${esc(label)}</span>`;
+const imgOf = l => l?.imageUrl || (l?.imageKey ? mediaUrl(l.imageKey) : '');
+const pic = (l, label) => imgOf(l) ? `<img src="${esc(imgOf(l))}" alt="" loading="lazy" decoding="async">` : `${X}<span style="position: relative; background: #0f0909; padding: 2px 8px">${esc(label)}</span>`;
+const priceFor = (l, size = '') => l.prices?.[size] ?? l.price;
+const priceLabel = l => { const v = Object.values(l.prices || {}); return v.length > 1 && Math.min(...v) !== Math.max(...v) ? 'from ' + money(Math.min(...v)) : money(l.price); };
 const soldOut = l => l.type === 'merch' && l.stock === 0;
 
 // ---------- sign in ----------
@@ -149,9 +152,9 @@ async function home(section) {
   const empty = (what) => `<div class="empty" style="grid-column: 1 / -1">no ${what} yet. <a href="#/sell" class="accent">be the first to sell some</a>.</div>`;
   $('#merchGrid').innerHTML = merch.length ? merch.map(l => `
     <article class="card"><span class="tape" aria-hidden="true"></span>
-      <a href="#/item/${esc(l.id)}" class="ph" aria-label="${esc(l.title)}">${pic(l.imageKey, '[NO PHOTO]')}${l.official ? '<span class="badge">OFFICIAL</span>' : ''}${soldOut(l) ? '<span class="soldout">sold out</span>' : ''}</a>
+      <a href="#/item/${esc(l.id)}" class="ph" aria-label="${esc(l.title)}">${pic(l, '[NO PHOTO]')}${l.official ? '<span class="badge">OFFICIAL</span>' : ''}${soldOut(l) ? '<span class="soldout">sold out</span>' : ''}</a>
       <h3><a href="#/item/${esc(l.id)}">${esc(l.title)}</a></h3>
-      <div class="row"><span>${esc(l.sellerName)}</span><span style="color: var(--ink)">${money(l.price)}</span></div>
+      <div class="row"><span>${esc(l.sellerName)}</span><span style="color: var(--ink)">${priceLabel(l)}</span></div>
       <a href="#/item/${esc(l.id)}" class="btn" style="width: 100%">${soldOut(l) ? 'Sold out' : 'View'}</a>
     </article>`).join('') : empty('merch');
   $('#beatList').innerHTML = beats.length ? beats.map(l => `
@@ -165,7 +168,7 @@ async function home(section) {
     </div>`).join('') : empty('beats');
   $('#songGrid').innerHTML = songs.length ? songs.map(l => `
     <article class="song">
-      <div class="cover"><a href="#/item/${esc(l.id)}" style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center" aria-label="${esc(l.title)}">${l.imageKey ? `<img src="${esc(mediaUrl(l.imageKey))}" alt="" loading="lazy">` : '[COVER ART]'}</a>
+      <div class="cover"><a href="#/item/${esc(l.id)}" style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center" aria-label="${esc(l.title)}">${imgOf(l) ? `<img src="${esc(imgOf(l))}" alt="" loading="lazy" decoding="async">` : '[COVER ART]'}</a>
         <button type="button" class="play big" data-play="${esc(l.id)}" data-key="${esc(l.previewKey)}" aria-label="Play preview">${ICON.play}</button></div>
       <h3><a href="#/item/${esc(l.id)}">${esc(l.title)}</a></h3>
       <div class="row" style="display: flex; justify-content: space-between" ><span class="dim">${esc(l.artist || l.sellerName)}</span><span>${money(l.price)}</span></div>
@@ -183,20 +186,21 @@ async function item(id) {
   const owned = api.user && DIGITAL.has(l.type) ? (await api.myPurchases().catch(() => [])).some(p => p.listingId === id) : false;
   const digital = DIGITAL.has(l.type);
   view.innerHTML = wrap(`<div class="item">
-    <div class="art"><div class="${digital ? 'cover' : 'ph'}" style="${digital ? '' : 'border-style: solid'}">${pic(l.imageKey, digital ? '[COVER ART]' : '[NO PHOTO]')}${l.official ? '<span class="badge">OFFICIAL</span>' : ''}
+    <div class="art"><div class="${digital ? 'cover' : 'ph'}" style="${digital ? '' : 'border-style: solid'}">${pic(l, digital ? '[COVER ART]' : '[NO PHOTO]')}${l.official ? '<span class="badge">OFFICIAL</span>' : ''}
       ${l.previewKey ? `<button type="button" class="play big" data-play="${esc(l.id)}" data-key="${esc(l.previewKey)}" aria-label="Play preview">${ICON.play}</button>` : ''}</div></div>
     <div class="info">
       <p class="dim" style="margin: 0">${esc({ merch: 'merch', beat: 'beat', song: 'song' }[l.type])} · ${l.type === 'beat' ? 'prod. ' : 'by '}${esc(l.type === 'song' && l.artist ? l.artist : l.sellerName)}</p>
       <h1 class="rough">${esc(l.title)}</h1>
-      <div class="price-big">${money(l.price)}</div>
+      <div class="price-big" id="itemPrice">${money(priceFor(l, (l.sizes || []).find(z => !l.unavailable?.includes(z)) || ''))}</div>
       ${l.type === 'beat' ? `<p class="dim" style="margin: 0">${[l.bpm ? l.bpm + ' BPM' : '', l.musicKey].filter(Boolean).map(esc).join(' · ')}</p>` : ''}
       ${l.description ? `<p style="margin: 0; white-space: pre-line">${esc(l.description)}</p>` : ''}
       ${!l.active ? '<p class="note">Not for sale right now.</p>' : owned ? `<p class="note">You own this. <a href="#/library" class="accent">Download it from your library</a>.</p>` : `
-        ${l.type === 'merch' && l.sizes?.length ? `<fieldset style="border: none; padding: 0; margin: 0"><legend class="dim" style="margin-bottom: 6px">Size</legend><div class="sizes">${l.sizes.map((s, i) => `<label class="check"><input type="radio" name="size" value="${esc(s)}" ${i === 0 ? 'checked' : ''}> ${esc(s)}</label>`).join('')}</div></fieldset>` : ''}
-        ${l.type === 'merch' ? `<label style="max-width: 140px">Quantity<input type="number" id="qty" min="1" max="20" value="1"></label>${l.stock != null && l.stock > 0 ? `<p class="dim" style="margin: 0">${l.stock} left</p>` : ''}` : ''}
+        ${l.type === 'merch' && l.sizes?.length ? `<fieldset style="border: none; padding: 0; margin: 0"><legend class="dim" style="margin-bottom: 6px">Size</legend><div class="sizes">${(() => { const first = l.sizes.find(z => !l.unavailable?.includes(z)); return l.sizes.map(z => { const out = l.unavailable?.includes(z); return `<label class="check" style="${out ? 'opacity: 0.4; text-decoration: line-through' : ''}"><input type="radio" name="size" value="${esc(z)}" ${z === first ? 'checked' : ''} ${out ? 'disabled' : ''}> ${esc(z)}</label>`; }).join(''); })()}</div></fieldset>` : ''}
+        ${l.type === 'merch' ? `<label style="max-width: 140px">Quantity<input type="number" id="qty" min="1" max="20" value="1"></label>` : ''}
         ${soldOut(l) ? '<p class="note">Sold out.</p>' : `<button type="button" class="btn red" id="addBtn" style="align-self: flex-start">${l.type === 'beat' ? 'Add license to cart' : 'Add to cart'}</button>`}
         ${l.type === 'beat' ? '<p class="dim" style="margin: 0; font-size: 17px">Buying gets you the full file to download. Check the description for license terms.</p>' : ''}`}
     </div></div>`);
+  view.querySelectorAll('input[name=size]').forEach(r => r.addEventListener('change', () => { $('#itemPrice').textContent = money(priceFor(l, r.value)); }));
   $('#addBtn')?.addEventListener('click', () => cart.add(l, view.querySelector('input[name=size]:checked')?.value || '', Math.max(1, Math.min(20, Number($('#qty')?.value) || 1))));
   syncPlayButtons();
 }
@@ -302,41 +306,52 @@ async function sell() {
   if (me.isAdmin) { dropAdmin(); loadSales('#officialSales', async () => (await call('officialOrders')).orders); }
 }
 
-// ---------- Shopify connection (required before listing) ----------
+// ---------- Shopify connection (required: merch is imported from it, every sale is recorded in it) ----------
+const ago = t => { if (!t) return 'never'; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
 function shopPanel(me, official) {
   const box = $(official ? '#officialShopPanel' : '#shopPanel');
   const shop = official ? me.officialShop : me.shopify;
   const title = official ? 'Admin: The Burrow’s Shopify store' : 'Shopify store';
-  const why = official ? 'Official drops can only be posted while The Burrow’s own store is connected.' : 'Required: your listings only show while your Shopify store is connected. Buyers still check out here through Stripe.';
   if (shop) {
     box.innerHTML = `<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between">
-      <div><h3 class="hd" style="margin: 0; font-size: 26px">${title}</h3><p class="dim" style="margin: 4px 0 0">Connected: <b style="color: var(--ink)">${esc(shop.shopName)}</b> (${esc(shop.domain)})</p></div>
-      <div style="display: flex; gap: 10px; align-items: center"><span class="pill ok">connected</span><button type="button" class="btn small" data-disc>Disconnect</button></div></div>`;
+      <div><h3 class="hd" style="margin: 0; font-size: 26px">${title}</h3>
+        <p class="dim" style="margin: 4px 0 0">Connected: <b style="color: var(--ink)">${esc(shop.shopName)}</b> (${esc(shop.domain)})</p>
+        <p class="dim" style="margin: 2px 0 0; font-size: 16px">${shop.merchCount ?? 0} merch item${shop.merchCount === 1 ? '' : 's'} imported · synced ${ago(shop.syncedAt)} · syncs every hour · every sale is created as an order in this store</p></div>
+      <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center"><span class="pill ok">connected</span>
+        <button type="button" class="btn small" data-sync>Sync now</button><button type="button" class="btn small" data-disc>Disconnect</button></div></div>`;
+    box.querySelector('[data-sync]').onclick = e => busy(e.currentTarget, async () => {
+      const r = await call('syncShopify', { official });
+      toast(`Synced ${r.synced} merch item${r.synced === 1 ? '' : 's'}${r.removed ? `, ${r.removed} removed` : ''}.`);
+      await api.refreshProfile(); sell();
+    });
     box.querySelector('[data-disc]').onclick = e => {
-      if (!confirm(official ? 'Disconnect The Burrow’s store? Official drops come down until you reconnect.' : 'Disconnect your store? Your listings come down until you reconnect.')) return;
+      if (!confirm(official ? 'Disconnect The Burrow’s store? Official items come down until you reconnect.' : 'Disconnect your store? Everything you sell comes down until you reconnect.')) return;
       busy(e.currentTarget, async () => { await call('disconnectShopify', { official }); toast('Disconnected.'); await api.refreshProfile(); sell(); });
     };
     return;
   }
   box.innerHTML = `<h3 class="hd" style="margin: 0; font-size: 26px">${title}</h3>
-    <p class="dim" style="margin: 4px 0 12px">${why}</p>
-    <details ${official ? '' : 'open'}><summary class="hd" style="cursor: pointer; font-size: 18px">How to get your Storefront token</summary>
+    <p class="dim" style="margin: 4px 0 12px">${official ? 'Required for official drops.' : 'Required to sell.'} Your merch is imported from Shopify automatically, beats and songs link to a Shopify product, and every sale shows up as an order in your Shopify admin. Buyers still pay here through Stripe.</p>
+    <details ${official ? '' : 'open'}><summary class="hd" style="cursor: pointer; font-size: 18px">How to get your Admin API token (2 minutes)</summary>
       <ol style="margin: 10px 0 14px; padding-left: 22px; line-height: 1.6">
-        <li>In Shopify admin, open <b>Settings → Apps and sales channels</b> and add the free <b>Headless</b> sales channel.</li>
-        <li>In Headless, create a storefront and copy its <b>public access token</b> (the Storefront API one).</li>
+        <li>In Shopify admin go to <b>Settings → Apps and sales channels → Develop apps</b> (allow custom app development if asked) and press <b>Create an app</b>. Name it “The Burrow”.</li>
+        <li>Under <b>Configuration → Admin API integration</b>, tick <b>write_orders</b> and <b>read_products</b>, and save.</li>
+        <li>Press <b>Install app</b>, then reveal and copy the <b>Admin API access token</b> (starts with shpat_). Shopify shows it only once.</li>
         <li>Your store address is the <b>myshopify.com</b> one under <b>Settings → Domains</b>.</li>
       </ol>
-      <p class="dim" style="font-size: 16px; margin: 0 0 12px">Never paste an Admin token (it starts with shpat_). The public Storefront token is all The Burrow needs.</p></details>
+      <p class="dim" style="font-size: 16px; margin: 0 0 12px">The token stays on The Burrow’s server and is never shown again, not even to you. To cut access, uninstall the app in Shopify.</p>
+      <p class="dim" style="font-size: 16px; margin: 0 0 12px">Tag beat and song products “beat” or “song” in Shopify so they aren’t imported as merch.</p></details>
     <form class="form" data-shopform>
       <label>Store address<input name="domain" placeholder="your-store.myshopify.com" autocapitalize="off" spellcheck="false" required></label>
-      <label>Storefront access token<input name="token" autocapitalize="off" spellcheck="false" autocomplete="off" required></label>
+      <label>Admin API access token<input name="token" type="password" placeholder="shpat_…" autocapitalize="off" spellcheck="false" autocomplete="off" required></label>
       <div class="full"><button class="btn red">Connect store</button></div></form>`;
   box.querySelector('[data-shopform]').onsubmit = e => {
     e.preventDefault();
     const f = e.target;
     busy(e.submitter, async () => {
       const r = await call('connectShopify', { domain: f.domain.value, token: f.token.value, official });
-      toast(`Connected ${r.shopName}.`);
+      f.reset();
+      toast(`Connected ${r.shopName}. Imported ${r.synced} merch item${r.synced === 1 ? '' : 's'}.`);
       await api.refreshProfile(); sell();
     });
   };
@@ -346,20 +361,21 @@ function listingForm(me, l) {
   const box = $('#listingForm');
   if (!me.shopify && !(me.isAdmin && me.officialShop) && !l) {
     $('#formTitle').textContent = 'New listing';
-    box.innerHTML = `<p class="note" style="margin: 0">Connect your Shopify store above to start listing. Every product on The Burrow comes from a seller with a connected store.</p>`;
+    box.innerHTML = `<p class="note" style="margin: 0">Connect your Shopify store above to start selling. Your merch comes in from Shopify on its own, and beats and songs get listed here.</p>`;
     return;
   }
-  $('#formTitle').textContent = l ? `Edit “${l.title}”` : 'New listing';
-  const type = l?.type || 'beat';
+  $('#formTitle').textContent = l ? `Edit “${l.title}”` : 'New beat or song';
+  const type = l?.type === 'song' ? 'song' : 'beat';
+  const link = l?.shopifyVariants?.[''] || '';
   box.innerHTML = `<form class="form" id="lf">
-    <label>Type<select name="type" ${l ? 'disabled' : ''}>${[['beat', 'Beat'], ['song', 'Song'], ['merch', 'Merch']].map(([v, t]) => `<option value="${v}" ${type === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <p class="full dim" style="margin: 0; font-size: 16px">Merch comes in from your Shopify store automatically. Beats and songs need their audio here and a matching product in Shopify, so each sale is recorded there.</p>
+    <label>Type<select name="type" ${l ? 'disabled' : ''}>${[['beat', 'Beat'], ['song', 'Song']].map(([v, t]) => `<option value="${v}" ${type === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <label class="full">Shopify product (required)<select name="shopify" required><option value="">${link ? 'loading your products…' : 'loading your products…'}</option></select></label>
     <label>Title<input name="title" maxlength="80" required value="${esc(l?.title || '')}"></label>
     <label>Price (USD)<input name="price" type="number" min="1" max="10000" step="0.01" required value="${l ? (l.price / 100).toFixed(2) : ''}"></label>
     <label class="f-beat">BPM<input name="bpm" type="number" min="40" max="300" value="${esc(l?.bpm ?? '')}"></label>
     <label class="f-beat">Key<input name="musicKey" maxlength="12" placeholder="e.g. F#m" value="${esc(l?.musicKey || '')}"></label>
     <label class="f-song">Artist<input name="artist" maxlength="60" value="${esc(l?.artist || '')}"></label>
-    <label class="f-merch">Sizes (comma separated)<input name="sizes" placeholder="S, M, L, XL" value="${esc((l?.sizes || []).join(', '))}"></label>
-    <label class="f-merch">Stock (empty = unlimited)<input name="stock" type="number" min="0" value="${esc(l?.stock ?? '')}"></label>
     <label class="full">Description${'' }<textarea name="description" maxlength="1000" placeholder="what it is, license terms for beats, sizing for merch…">${esc(l?.description || '')}</textarea></label>
     <label>${type === 'merch' ? 'Photo' : 'Cover art'} <span class="dim" style="font-size: 15px">${l?.imageKey ? '(uploaded, pick a new one to replace)' : 'jpg, png or webp'}</span><input name="image" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label>
     <label class="f-digital">Preview (mp3, plays on the site) <span class="dim" style="font-size: 15px">${l?.previewKey ? '(uploaded)' : 'required'}</span><input name="preview" type="file" accept="audio/*"></label>
@@ -378,15 +394,34 @@ function listingForm(me, l) {
     f.querySelectorAll('.f-digital').forEach(e => e.hidden = t === 'merch');
   };
   f.type.onchange = show; show();
+  // Shopify products to link to (beat/song-tagged first)
+  let products = [];
+  const loadProducts = async () => {
+    const sel = f.shopify;
+    try {
+      products = (await call('shopifyProducts', { official: !!f.official?.checked })).products;
+      const opts = products.flatMap(p => p.variants.map(v => ({ id: v.id, label: `${p.title}${v.title && !/^default title$/i.test(v.title) ? ' – ' + v.title : ''} (${money(v.price)})${p.kind ? ' · ' + p.kind : ''}`, price: v.price, title: p.title })));
+      sel.innerHTML = `<option value="">Pick the matching Shopify product…</option>` + opts.map(o => `<option value="${esc(o.id)}" data-price="${o.price}" data-title="${esc(o.title)}" ${o.id === link ? 'selected' : ''}>${esc(o.label)}</option>`).join('');
+      if (!opts.length) sel.innerHTML = '<option value="">No products in your Shopify store yet. Add one (tag it “beat” or “song”).</option>';
+    } catch (e) { sel.innerHTML = `<option value="">${esc(e.message)}</option>`; }
+  };
+  loadProducts();
+  f.official?.addEventListener('change', loadProducts);
+  f.shopify.addEventListener('change', () => {
+    const o = f.shopify.selectedOptions[0];
+    if (o?.dataset.price && !f.price.value) f.price.value = (Number(o.dataset.price) / 100).toFixed(2);
+    if (o?.dataset.title && !f.title.value) f.title.value = o.dataset.title;
+  });
   $('#cancelEdit')?.addEventListener('click', () => listingForm(me, null));
   f.onsubmit = e => {
     e.preventDefault();
     busy(e.submitter, async () => {
       const t = f.type.value;
-      const data = { id: l?.id, type: t, title: f.title.value, price: Math.round(Number(f.price.value) * 100), description: f.description.value, listed: f.listed.checked, official: !!f.official?.checked };
+      if (!f.shopify.value) throw new Error('Pick the matching Shopify product.');
+      const data = { id: l?.id, type: t, title: f.title.value, price: Math.round(Number(f.price.value) * 100), description: f.description.value, listed: f.listed.checked, official: !!f.official?.checked,
+        shopifyVariants: { '': f.shopify.value }, shopifyTitle: f.shopify.selectedOptions[0]?.dataset.title || '' };
       if (t === 'beat') Object.assign(data, { bpm: f.bpm.value, musicKey: f.musicKey.value });
       if (t === 'song') data.artist = f.artist.value;
-      if (t === 'merch') Object.assign(data, { sizes: f.sizes.value, stock: f.stock.value });
       if (!l && t !== 'merch' && (!f.preview.files[0] || !f.file.files[0])) throw new Error('Add a preview and the full file.');
       const prog = $('#upProg'), bar = prog.querySelector('i');
       const up = async (kind, file, label) => {
@@ -409,9 +444,11 @@ async function loadMine(me) {
   try {
     const mine = await api.myListings();
     box.innerHTML = mine.length ? mine.map(l => `<div class="rowline"><div><a href="#/item/${esc(l.id)}" class="hd">${esc(l.title)}</a> ${l.official ? '<span class="pill warn">official</span>' : ''}
-      <div class="dim" style="font-size: 17px">${esc(l.type)} · ${money(l.price)} · ${l.sold || 0} sold${l.type === 'merch' && l.stock != null ? ` · ${l.stock} left` : ''}</div></div>
+      <div class="dim" style="font-size: 17px">${esc(l.type)} · ${priceLabel(l)} · ${l.sold || 0} sold${l.unavailable?.length ? ` · sold out: ${esc(l.unavailable.join(', ') || 'all')}` : ''}${l.shopifyTitle ? ` · Shopify: ${esc(l.shopifyTitle)}` : ''}</div></div>
       <div style="display: flex; gap: 10px; align-items: center"><span class="pill ${l.active ? 'ok' : 'off'}">${l.active ? 'live' : !l.listed ? 'hidden' : (l.official ? !me.officialShop : !me.shopify) ? 'needs Shopify' : 'waiting on payouts'}</span>
-      <button type="button" class="btn small" data-edit="${esc(l.id)}">Edit</button><button type="button" class="btn small" data-del="${esc(l.id)}">Delete</button></div></div>`).join('') : '<p class="dim">nothing listed yet.</p>';
+      ${l.source === 'shopify' ? `<span class="pill warn">from Shopify</span><button type="button" class="btn small" data-show="${esc(l.id)}" data-on="${l.listed ? '0' : '1'}">${l.listed ? 'Hide' : 'Show'}</button>`
+        : `<button type="button" class="btn small" data-edit="${esc(l.id)}">Edit</button><button type="button" class="btn small" data-del="${esc(l.id)}">Delete</button>`}</div></div>`).join('') : '<p class="dim">nothing listed yet.</p>';
+    box.querySelectorAll('[data-show]').forEach(b => b.onclick = () => busy(b, async () => { await call('setListed', { id: b.dataset.show, listed: b.dataset.on === '1' }); loadMine(me); }));
     box.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => { listingForm(me, mine.find(x => x.id === b.dataset.edit)); $('#listingForm').scrollIntoView({ behavior: 'smooth', block: 'center' }); });
     box.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
       if (!confirm('Delete this listing? People who already bought it keep their downloads.')) return;
@@ -426,8 +463,14 @@ async function loadSales(sel, fetchFn) {
     const orders = await fetchFn();
     box.innerHTML = orders.length ? orders.map(o => `<div class="rowline"><div><span class="hd">${esc(o.lines.map(l => l.title + (l.size ? ` (${l.size})` : '') + (l.qty > 1 ? ' ×' + l.qty : '')).join(', '))}</span>
       <div class="dim" style="font-size: 17px">${money(o.total)}${o.fee ? ` · fee ${money(o.fee)}` : ''} · ${esc(o.buyerName || o.buyerEmail || 'a fan')}</div>
+      <div style="font-size: 16px; margin-top: 2px">${o.shopify?.status === 'sent' ? `<span class="pill ok">Shopify ${esc(o.shopify.name || 'order')}</span>` : o.shopify?.status === 'failed' ? `<span class="pill warn">not in Shopify yet</span> <span class="dim">${esc(o.shopify.error)}</span> <button type="button" class="linkbtn" data-resend="${esc(o.id)}">Resend to Shopify</button>` : `<span class="pill off">sending to Shopify…</span>`}</div>
       ${o.shipping ? `<div class="dim" style="font-size: 17px">ship to ${esc(o.shipping.name)}, ${esc([o.shipping.address?.line1, o.shipping.address?.line2, o.shipping.address?.city, o.shipping.address?.state, o.shipping.address?.postal_code, o.shipping.address?.country].filter(Boolean).join(', '))}</div>` : ''}</div>
       ${o.needsShipping ? (o.shipStatus === 'shipped' ? `<span class="pill ok">shipped${o.tracking ? ' · ' + esc(o.tracking) : ''}</span>` : `<form data-ship="${esc(o.id)}" style="display: flex; gap: 8px; align-items: center"><label class="sr" for="tr-${esc(o.id)}">Tracking number</label><input id="tr-${esc(o.id)}" name="tracking" placeholder="tracking # (optional)" style="width: 200px"><button class="btn small">Mark shipped</button></form>`) : '<span class="pill ok">delivered</span>'}</div>`).join('') : '<p class="dim">no sales yet.</p>';
+    box.querySelectorAll('[data-resend]').forEach(b => b.onclick = () => busy(b, async () => {
+      const r = await call('resendToShopify', { orderId: b.dataset.resend });
+      toast(r.shopify?.status === 'sent' ? `Created ${r.shopify.name} in Shopify.` : `Still failing: ${r.shopify?.error || 'unknown error'}`, r.shopify?.status !== 'sent');
+      loadSales(sel, fetchFn);
+    }));
     box.querySelectorAll('[data-ship]').forEach(f => f.onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { await call('markShipped', { orderId: f.dataset.ship, tracking: f.tracking.value }); toast('Marked shipped.'); loadSales(sel, fetchFn); }); });
   } catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
 }

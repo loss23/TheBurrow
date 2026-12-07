@@ -14,18 +14,33 @@ function setup() {
   const db = makeDb(), stripe = makeStripe();
   const media = { head: async k => !k.includes('missing') };
   const sign = async t => 'sig' + t.length;
-  // fake Shopify Storefront API: good-token works, anything else is refused
+  // fake Shopify Admin API: one store with a tee (S/M, M sold out), a hoodie, and a beat product
+  const shop = { orders: [], products: [
+    { id: 'gid://shopify/Product/1', title: 'Grave Tee', description: 'soft', productType: '', tags: [], isGiftCard: false, featuredMedia: { preview: { image: { url: 'https://cdn.shopify.com/tee.jpg' } } },
+      variants: { nodes: [{ id: 'gid://shopify/ProductVariant/11', title: 'S', price: '25.00', availableForSale: true }, { id: 'gid://shopify/ProductVariant/12', title: 'M', price: '25.00', availableForSale: false }] } },
+    { id: 'gid://shopify/Product/2', title: 'Bone Hoodie', description: '', productType: '', tags: [], isGiftCard: false, featuredMedia: null,
+      variants: { nodes: [{ id: 'gid://shopify/ProductVariant/21', title: 'Default Title', price: '55.00', availableForSale: true }] } },
+    { id: 'gid://shopify/Product/3', title: 'Coffin Bounce', description: '', productType: 'Beat', tags: ['beat'], isGiftCard: false, featuredMedia: null,
+      variants: { nodes: [{ id: 'gid://shopify/ProductVariant/31', title: 'Default Title', price: '30.00', availableForSale: true }] } },
+  ], scopes: ['write_orders', 'read_products'] };
   const shopFetch = async (url, opts) => {
-    const tok = opts.headers['X-Shopify-Storefront-Access-Token'];
-    if (url.includes('nostore')) return { ok: false, status: 404, json: async () => ({}) };
-    if (tok !== 'goodtoken1234567890') return { ok: false, status: 401, json: async () => ({}) };
-    return { ok: true, status: 200, json: async () => ({ data: { shop: { name: 'Grave Goods' } } }) };
+    const tok = opts.headers['X-Shopify-Access-Token'];
+    const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
+    if (url.includes('nostore')) return reply(404, {});
+    if (tok !== 'shpat_goodtoken1234567890') return reply(401, {});
+    const { query, variables } = JSON.parse(opts.body);
+    if (query.includes('currentAppInstallation')) return reply(200, { data: { shop: { name: 'Grave Goods', currencyCode: 'USD' }, currentAppInstallation: { accessScopes: shop.scopes.map(handle => ({ handle })) } } });
+    if (query.includes('products(')) return reply(200, { data: { products: { nodes: shop.products, pageInfo: { hasNextPage: false, endCursor: null } } } });
+    if (query.includes('nodes(ids')) { const all = shop.products.flatMap(p => p.variants.nodes); return reply(200, { data: { nodes: variables.ids.map(id => all.find(v => v.id === id) || null) } }); }
+    if (query.includes('orderCreate')) { shop.orders.push(variables); return reply(200, { data: { orderCreate: { order: { id: 'gid://shopify/Order/9' + shop.orders.length, name: '#100' + shop.orders.length }, userErrors: [] } } }); }
+    return reply(400, { errors: [{ message: 'unexpected query' }] });
   };
   const h = makeHandlers({ db, stripe, FieldValue, appUrl: 'https://burrow.test', adminEmails: 'boss@x.test', media, sign, fetch: shopFetch });
-  return { db, stripe, h };
+  return { db, stripe, h, shop };
 }
-const SHOP = { domain: 'grave-goods.myshopify.com', token: 'goodtoken1234567890' };
-const beat = { type: 'beat', title: 'Coffin Bounce', price: 3000, bpm: 140, musicKey: 'F#m', previewKey: 'pub/sel/a.mp3', fileKey: 'priv/sel/a.wav' };
+const SHOP = { domain: 'grave-goods.myshopify.com', token: 'shpat_goodtoken1234567890' };
+const LINK = { shopifyVariants: { '': 'gid://shopify/ProductVariant/31' }, shopifyTitle: 'Coffin Bounce' };
+const beat = { type: 'beat', title: 'Coffin Bounce', price: 3000, bpm: 140, musicKey: 'F#m', previewKey: 'pub/sel/a.mp3', fileKey: 'priv/sel/a.wav', shopifyVariants: { '': 'gid://shopify/ProductVariant/31' } };
 const tee = { type: 'merch', title: 'Burrow Tee', price: 2500, sizes: 'S,M,L', stock: 2 };
 
 test('fee is 5% on community items and 0 on official drops', () => {
@@ -100,22 +115,35 @@ test('community checkout: charged on the seller account with a 5% fee, then down
   await assert.rejects(t.h.checkout(buyer, { items: [{ id }] }), /already own/);
 });
 
-test('official drop: platform account, no fee, shipping collected, stock goes down', async () => {
+test('official merch comes from Shopify: platform account, no fee, shipping, order lands in Shopify', async () => {
   const t = setup();
-  await t.h.connectShopify(admin, { ...SHOP, official: true });
-  const { id } = await t.h.saveListing(admin, { ...tee, official: true });
-  assert.equal(t.db.read(`listings/${id}`).active, true);
+  const c = await t.h.connectShopify(admin, { ...SHOP, official: true });
+  assert.equal(c.synced, 2);
+  const id = 'shp_official_1';
+  const tee = t.db.read(`listings/${id}`);
+  assert.equal(tee.active, true);
+  assert.deepEqual(tee.sizes, ['S', 'M']);
+  assert.deepEqual(tee.unavailable, ['M']);
+  assert.equal(tee.imageUrl, 'https://cdn.shopify.com/tee.jpg');
+  assert.equal(t.db.read('listings/shp_official_3'), undefined); // beat-tagged products aren't merch
   await assert.rejects(t.h.checkout(buyer, { items: [{ id, qty: 1 }] }), /size/);
-  await assert.rejects(t.h.checkout(buyer, { items: [{ id, qty: 3, size: 'M' }] }), /Only 2 left/);
-  await t.h.checkout(buyer, { items: [{ id, qty: 2, size: 'M' }] });
+  await assert.rejects(t.h.checkout(buyer, { items: [{ id, qty: 1, size: 'M' }] }), /sold out/);
+  await t.h.checkout(buyer, { items: [{ id, qty: 2, size: 'S' }] });
   const s = t.stripe.calls.sessions[0];
   assert.equal(s._account, undefined);
   assert.equal(s.payment_intent_data.application_fee_amount, undefined);
   assert.deepEqual(s.shipping_address_collection.allowed_countries, ['US', 'CA']);
-  await t.h.handleEvent({ type: 'checkout.session.completed', data: { object: { id: s.id, payment_status: 'paid', amount_total: 5000, metadata: s.metadata, collected_information: { shipping_details: { name: 'Fan', address: { city: 'X' } } } } } });
-  assert.equal(t.db.read(`listings/${id}`).stock, 0);
+  await t.h.handleEvent({ type: 'checkout.session.completed', data: { object: { id: s.id, payment_status: 'paid', amount_total: 5000, metadata: s.metadata, collected_information: { shipping_details: { name: 'Fan Club', address: { line1: '1 Grave St', city: 'X', state: 'IL', postal_code: '60601', country: 'US' } } } } } });
+  assert.equal(t.shop.orders.length, 1);
+  const o = t.shop.orders[0];
+  assert.equal(o.order.lineItems[0].variantId, 'gid://shopify/ProductVariant/11');
+  assert.equal(o.order.lineItems[0].quantity, 2);
+  assert.equal(o.order.financialStatus, 'PAID');
+  assert.equal(o.order.shippingAddress.lastName, 'Club');
+  assert.equal(o.options.inventoryBehaviour, 'DECREMENT_OBEYING_POLICY');
   const orders = await t.h.officialOrders(admin);
-  assert.equal(orders.orders[0].shipStatus, 'to ship');
+  assert.equal(orders.orders[0].shopify.name, '#1001');
+  assert.equal(await t.h.pushToShopify(orders.orders[0].id), 'skipped'); // never sent twice
   await t.h.markShipped(admin, { orderId: orders.orders[0].id, tracking: '1Z' });
   await assert.rejects(t.h.officialOrders(buyer), /Admins/);
 });
@@ -124,8 +152,7 @@ test('one seller per checkout, no buying your own stuff', async () => {
   const t = setup();
   await liveSeller(t);
   const a = await t.h.saveListing(seller, beat);
-  const b = await t.h.saveListing(admin, { ...tee, official: true });
-  await assert.rejects(t.h.checkout(buyer, { items: [{ id: a.id }, { id: b.id, size: 'S' }] }), /one seller/);
+  await assert.rejects(t.h.checkout(buyer, { items: [{ id: a.id }, { id: 'shp_official_1', size: 'S' }] }), /one seller/);
   await assert.rejects(t.h.checkout(seller, { items: [{ id: a.id }] }), /your own/);
 });
 
@@ -163,32 +190,52 @@ test('drops: admins only, dates checked, countdown text', async () => {
   assert.equal(t.db.read(`drops/${id}`), undefined);
 });
 
-test('shopify: every listing needs a connected store; disconnecting takes listings down', async () => {
+test('shopify: connect needs an admin token with the right permissions; everything links to Shopify', async () => {
   const t = setup();
   await assert.rejects(t.h.saveListing(seller, beat), /Connect your Shopify store/);
-  await assert.rejects(t.h.saveListing(admin, { ...tee, official: true }), /Connect The Burrow’s Shopify store/);
-  await assert.rejects(t.h.connectShopify(seller, { domain: 'grave-goods.myshopify.com', token: 'shpat_abcdefghijklmnop1234' }), /Admin token/);
-  await assert.rejects(t.h.connectShopify(seller, { domain: 'grave.com', token: 'goodtoken1234567890' }), /myshopify\.com/);
-  await assert.rejects(t.h.connectShopify(seller, { ...SHOP, token: 'wrongtoken123456789' }), /didn’t accept/);
-  await assert.rejects(t.h.connectShopify(seller, { domain: 'nostore.myshopify.com', token: 'goodtoken1234567890' }), /No Shopify store/);
+  await assert.rejects(t.h.connectShopify(seller, { domain: 'grave-goods.myshopify.com', token: 'storefronttoken12345678' }), /Admin API access token/);
+  await assert.rejects(t.h.connectShopify(seller, { domain: 'grave.com', token: SHOP.token }), /myshopify\.com/);
+  await assert.rejects(t.h.connectShopify(seller, { ...SHOP, token: 'shpat_wrongtoken123456789' }), /didn’t accept/);
+  await assert.rejects(t.h.connectShopify(seller, { domain: 'nostore.myshopify.com', token: SHOP.token }), /No Shopify store/);
   await assert.rejects(t.h.connectShopify(buyer, { ...SHOP, official: true }), /admins/);
-  const info = await t.h.connectShopify(seller, { domain: 'https://Grave-Goods.myshopify.com/admin', token: 'goodtoken1234567890' });
+  t.shop.scopes = ['read_orders'];
+  await assert.rejects(t.h.connectShopify(seller, SHOP), /missing these permissions: write_orders, read_products/);
+  t.shop.scopes = ['write_orders', 'write_products'];
+  const info = await t.h.connectShopify(seller, { domain: 'https://Grave-Goods.myshopify.com/admin', token: SHOP.token });
   assert.equal(info.domain, 'grave-goods.myshopify.com');
-  assert.equal(info.shopName, 'Grave Goods');
-  assert.equal(t.db.read('usersPrivate/sel').shopifyToken, 'goodtoken1234567890');
-  assert.equal((await t.h.me(seller)).shopify.shopName, 'Grave Goods');
+  assert.equal(info.synced, 2);
+  assert.equal(t.db.read('usersPrivate/sel').shopifyAdminToken, SHOP.token);
+  const me = await t.h.me(seller);
+  assert.equal(me.shopify.shopName, 'Grave Goods');
+  assert.equal(JSON.stringify(me).includes('shpat_'), false); // token never leaves the server
+  assert.equal(t.db.read('listings/shp_sel_1').active, false); // waiting on payouts
   await t.h.connectOnboard(seller);
   await t.h.syncAccount({ id: 'acct_1', details_submitted: true, charges_enabled: true, metadata: { burrow_uid: 'sel' } });
+  assert.equal(t.db.read('listings/shp_sel_1').active, true);
+  // merch can't be made by hand, and Shopify items can't be edited here
+  await assert.rejects(t.h.saveListing(seller, { type: 'merch', title: 'x', price: 1000 }), /straight from your Shopify/);
+  // beats must link to a Shopify product
+  await assert.rejects(t.h.saveListing(seller, { ...beat, shopifyVariants: null }), /Link this to its product/);
+  await assert.rejects(t.h.saveListing(seller, { ...beat, shopifyVariants: { '': 'nope' } }), /invalid/);
   const { id } = await t.h.saveListing(seller, beat);
   assert.equal(t.db.read(`listings/${id}`).active, true);
+  const prods = await t.h.shopifyProducts(seller, {});
+  assert.equal(prods.products[0].kind, 'beat');
+  // hide/show
+  await t.h.setListed(seller, { id: 'shp_sel_2', listed: false });
+  assert.equal(t.db.read('listings/shp_sel_2').active, false);
+  // a product removed from Shopify comes down on the next sync
+  t.shop.products = t.shop.products.filter(p => p.id !== 'gid://shopify/Product/2');
+  const r = await t.h.syncShopify(seller, {});
+  assert.equal(r.removed, 1);
+  assert.equal(t.db.read('listings/shp_sel_2').deleted, true);
+  // live price check before taking payment
+  t.shop.products[0].variants.nodes[0].price = '30.00';
+  await assert.rejects(t.h.checkout(buyer, { items: [{ id: 'shp_sel_1', size: 'S' }] }), /price of “Grave Tee” changed/);
+  // disconnect takes everything down
   await t.h.disconnectShopify(seller);
   assert.equal(t.db.read(`listings/${id}`).active, false);
-  await t.h.connectShopify(seller, SHOP);
-  assert.equal(t.db.read(`listings/${id}`).active, true);
-  await t.h.connectShopify(admin, { ...SHOP, official: true });
-  const off = await t.h.saveListing(admin, { ...tee, official: true });
-  assert.equal(t.db.read(`listings/${off.id}`).active, true);
-  assert.equal((await t.h.me(admin)).officialShop.domain, 'grave-goods.myshopify.com');
-  await t.h.disconnectShopify(admin, { official: true });
-  assert.equal(t.db.read(`listings/${off.id}`).active, false);
+  assert.equal(t.db.read('listings/shp_sel_1').active, false);
+  const all = await t.h.syncAll();
+  assert.ok(Array.isArray(all));
 });

@@ -22,6 +22,10 @@ const ACTIONS = {
   saveDrop: (h, u, d) => h.saveDrop(u, d),
   connectShopify: (h, u, d) => h.connectShopify(u, d),
   disconnectShopify: (h, u, d) => h.disconnectShopify(u, d),
+  syncShopify: (h, u, d) => h.syncShopify(u, d),
+  shopifyProducts: (h, u, d) => h.shopifyProducts(u, d),
+  resendToShopify: (h, u, d) => h.resendToShopify(u, d),
+  setListed: (h, u, d) => h.setListed(u, d),
   deleteDrop: (h, u, d) => h.deleteDrop(u, d),
   deleteListing: (h, u, d) => h.deleteListing(u, d),
   checkout: (h, u, d) => h.checkout(u, d),
@@ -187,4 +191,12 @@ export async function handleRequest(req, env, deps) {
     console.error(e.stack || e.message);
     return json({ error: { code: 'internal', message: 'Something went wrong. Try again.' } }, 500, cors);
   }
+}
+
+// hourly cron: pull merch from every connected Shopify store
+export async function handleScheduled(env, deps) {
+  const app = setup(env, deps);
+  const r = await app.handlers.syncAll();
+  console.log('Shopify sync', JSON.stringify(r));
+  return r;
 }

@@ -19,6 +19,10 @@ binding = "ASSETS"
 # binding = "MEDIA"
 # bucket_name = "theburrow-media"
 
+# pull merch from every connected Shopify store once an hour
+[triggers]
+crons = ["23 * * * *"]
+
 [vars]
 FIREBASE_PROJECT_ID = "theburrow-e693a"
 # Where Stripe sends people back after checkout
