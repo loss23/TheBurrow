@@ -115,14 +115,14 @@ async function home(section) {
   view.innerHTML = wrap(`${previewBanner()}
     <header class="hero" id="top">
       <div class="hero-text">
-        <a class="tag" href="#/drops">NEXT DROP — see what’s coming</a>
+        <div class="eyebrow"><img src="art/all-seeing-eye.png" alt="" decoding="async"><a class="tag" href="#/drops">NEXT DROP — see what’s coming</a></div>
         <h1 class="title rough"><span style="transform: rotate(-9deg) translateY(-14px); font-size: 0.45em; border: 3px solid var(--ink); border-radius: 40% 55% 45% 60%; padding: 0 12px; margin-right: 14px">the</span><span style="transform: rotate(-3deg)">Bur</span><span class="accent" style="transform: rotate(4deg) translateY(10px)">row</span></h1>
         <p style="margin: 0; max-width: 520px; font-size: 24px" class="dim">merch, beats &amp; songs from the underground, dug up straight from the grave. shows booked through Nightdrive.</p>
         <div style="display: flex; flex-wrap: wrap; gap: 16px"><a href="#/merch" class="btn red">Shop the drop</a><a href="#/beats" class="btn">Browse beats</a></div>
       </div>
-      <div class="hero-art">${bunny}</div>
+      <div class="hero-art"><img class="bust" src="art/angel-bust.png" alt="" decoding="async"><img class="halo" src="art/halo-broken.png" alt="" decoding="async">${bunny}<img class="sticker" src="art/explicit-sticker.png" alt="" decoding="async"></div>
     </header>`)
-    + `<div class="ticker" aria-hidden="true"><span>${'✕ THE BURROW ✕ MERCH ✕ BEATS ✕ SONGS ✕ SHOWS '.repeat(8)}</span></div>`
+    + `<div class="keyband" aria-hidden="true"></div><div class="ticker" aria-hidden="true"><span>${'✕ THE BURROW ✕ MERCH ✕ BEATS ✕ SONGS ✕ SHOWS '.repeat(8)}</span></div><div class="keyband" aria-hidden="true" style="animation-direction: reverse"></div>`
     + wrap(`
     <section class="block" id="merch"><div class="sechead"><div><h2 class="rough" style="transform: rotate(-2deg)">Merch</h2><svg aria-hidden="true" width="220" height="18" viewBox="0 0 220 18" fill="none"><path d="M4 12 C 40 2, 80 16, 120 8 S 190 4, 216 12" stroke="#e0242f" stroke-width="4" stroke-linecap="round"></path></svg></div>
       <div class="chips" role="group" aria-label="Filter merch">${[['all', 'All'], ['official', 'Official drops'], ['community', 'Community']].map(([k, t]) => `<button type="button" class="btn small${filter === k ? ' on' : ''}" data-filter="${k}" aria-pressed="${filter === k}">${t}</button>`).join('')}</div></div>
@@ -132,7 +132,7 @@ async function home(section) {
     <section class="block" id="songs"><div class="sechead"><h2 class="rough" style="transform: rotate(-1deg)">Songs</h2></div><div id="songGrid" class="grid"></div></section>
     <section class="block" id="shows"><div class="sechead"><div><h2 class="rough" style="transform: rotate(2deg)">Shows</h2><p>tickets and dates live on Nightdrive.</p></div></div>
       <div class="panel" style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px"><p class="hd" style="margin: 0; font-size: 26px">catch the next show in person</p><a href="${esc(nightdriveUrl)}" class="btn" target="_blank" rel="noopener">See shows on Nightdrive</a></div></section>
-    <section class="block" style="padding-bottom: 40px"><div class="cta">
+    <section class="block" style="padding-bottom: 40px"><div class="cta">${[['bill', 4, 140, 7, 0], ['coin', 18, 50, 5, -2], ['bill', 34, 120, 9, -4], ['coin', 52, 40, 6, -1], ['bill', 66, 150, 8, -6], ['coin', 82, 56, 5, -3], ['bill', 90, 110, 10, -7]].map(([f, x, w, d, dl]) => `<img class="cash" src="art/${f}.png" alt="" loading="lazy" style="left: ${x}%; width: ${w}px; animation-duration: ${d}s; animation-delay: ${dl}s">`).join('')}
       <div style="flex: 1 1 520px; min-width: 0"><h2 class="salt rough" style="margin: 0 0 12px; font-size: 40px; line-height: 1.3">sell your beats &amp; merch here</h2>
       <p style="margin: 0; max-width: 620px; font-size: 22px" class="dim">list your stuff, get paid out through Stripe. the platform keeps a 5% fee on community beats, songs &amp; merch — official Burrow drops are fee-free.</p></div>
       <a href="#/sell" class="btn red" style="font-size: 22px; min-height: 56px; padding: 0 30px">Start selling</a></div></section>`);
@@ -410,6 +410,20 @@ async function dropAdmin() {
   document.documentElement.style.setProperty('--streaks', streaks);
 })();
 
+// ---------- ransom-note headings: every letter cut from different paper ----------
+function ransomize(root = view) {
+  root.querySelectorAll('.sechead h2:not(.ransom), .item h1:not(.ransom)').forEach(h => {
+    const text = h.textContent.trim();
+    let seed = [...text].reduce((n, c) => n * 31 + c.charCodeAt(0), 7) >>> 0;
+    const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+    h.setAttribute('aria-label', text);
+    h.classList.add('ransom');
+    h.classList.remove('rough');
+    h.innerHTML = [...text].map((c, i) => c === ' ' ? '<span class="sp" aria-hidden="true"> </span>'
+      : `<span aria-hidden="true" class="l${Math.floor(rnd() * 6)}" style="--lr: ${(rnd() * 14 - 7).toFixed(1)}deg; --ly: ${(rnd() * 8 - 4).toFixed(0)}px; --ld: ${(-rnd() * 3).toFixed(2)}s">${c.replace(/[<&]/g, m => m === '<' ? '&lt;' : '&amp;')}</span>`).join('');
+  });
+}
+
 // ---------- motion: scroll reveal + drifting ash ----------
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 const revealer = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(e => {
@@ -428,7 +442,7 @@ let revealQueued = false;
 new MutationObserver(() => {
   if (revealQueued || document.body.classList.contains('on-drops')) return;
   revealQueued = true;
-  requestAnimationFrame(() => { revealQueued = false; reveal(); });
+  requestAnimationFrame(() => { revealQueued = false; ransomize(); reveal(); });
 }).observe(view, { childList: true, subtree: true });
 
 (function ash() {

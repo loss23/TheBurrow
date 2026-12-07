@@ -22,6 +22,8 @@ public/                the website (plain HTML/CSS/JS modules, no build step)
   js/drops.js          the animated Upcoming Drops burrow
   js/api.js            Firebase Auth + Firestore reads; calls to the Worker
   js/logic.js          copy of server/logic.js (run ./sync-shared.sh after editing the server copy)
+  art/*.png            the hand-drawn collage pieces (eyes, angels, Greek symbols, money, paper, tape…)
+tools/art/             the drawings behind art/*.png: edit pieces.py, then run python3 tools/art/render.py
 server/                Cloudflare Worker, no npm packages needed at runtime
   app.js               routes: /api/<action>, /api/upload, /media/*, /dl/*, /stripe-webhook
   handlers.js          payouts, listings, checkout, webhook, downloads, drops

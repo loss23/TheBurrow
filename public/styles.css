@@ -355,3 +355,67 @@ body.on-drops #ash { display: none; }
 
 /* skip laying out and painting sections until they're near the screen */
 section.block { content-visibility: auto; contain-intrinsic-size: auto 700px; }
+
+/* =================== underground collage (public/art/*.png) =================== */
+.bg .art { position: absolute; height: auto; transform: rotate(var(--r, 0deg)); pointer-events: none; user-select: none; }
+.bg .art.float { animation: artfloat 7s ease-in-out infinite alternate; will-change: transform; }
+.bg .art.flutter { animation: artflutter 4s ease-in-out infinite alternate; will-change: transform; }
+.bg .art.spin { animation: artspin 14s linear infinite; will-change: transform; }
+.bg .art.halo { animation: artfloat 3s ease-in-out infinite alternate; will-change: transform; }
+.bg .art.blink { transform-origin: center; animation: artblink 5s infinite; will-change: transform; }
+@keyframes artfloat { from { transform: rotate(var(--r)) translateY(0); } to { transform: rotate(calc(var(--r) + 3deg)) translateY(-14px); } }
+@keyframes artflutter { from { transform: rotate(var(--r)) skewX(0); } to { transform: rotate(calc(var(--r) + 8deg)) skewX(6deg) translateY(-10px); } }
+@keyframes artspin { to { transform: rotate(calc(var(--r) + 360deg)); } }
+@keyframes artblink { 0%, 44%, 50%, 100% { transform: rotate(var(--r)) scaleY(1); } 47% { transform: rotate(var(--r)) scaleY(0.08); } }
+@media (max-width: 640px) { .bg .art { max-width: 34vw; } .bg .art.band { max-width: none; } }
+
+/* Greek key border bands */
+.keyband { position: relative; z-index: 1; height: 30px; background: url(art/greek-key.png) repeat-x 0 0 / auto 30px; opacity: 0.75; animation: keyslide 30s linear infinite; }
+@keyframes keyslide { to { background-position: 1000px 0; } }
+
+/* hero extras */
+.hero-art { position: relative; }
+.hero-art .halo { position: absolute; top: -4%; left: 50%; width: 46%; margin-left: -23%; animation: halobob 3s ease-in-out infinite alternate; z-index: 2; }
+@keyframes halobob { from { transform: translateY(0) rotate(-4deg); } to { transform: translateY(-12px) rotate(4deg); } }
+.hero-art .bust { position: absolute; left: -16%; bottom: -6%; width: 44%; opacity: 0.55; z-index: 0; transform: rotate(-8deg); }
+.hero-art .sticker { position: absolute; right: -4%; bottom: 4%; width: 34%; transform: rotate(9deg); z-index: 3; animation: wobble 4s ease-in-out infinite alternate; }
+.hero-art .bunny { position: relative; z-index: 1; }
+.hero-text .eyebrow { display: flex; align-items: center; gap: 14px; }
+.hero-text .eyebrow img { width: 70px; height: auto; animation: artfloat 5s ease-in-out infinite alternate; --r: 0deg; }
+
+/* ransom-note headings: each letter cut from different paper (js/app.js splits them) */
+.ransom { display: inline-flex; flex-wrap: wrap; gap: 3px; filter: none; }
+.ransom > span { display: inline-block; padding: 0 0.12em; line-height: 1.05; transform: rotate(var(--lr, 0deg)) translateY(var(--ly, 0px)); box-shadow: 2px 3px 0 rgba(0, 0, 0, 0.5); animation: letterjit 3.5s steps(1) infinite; animation-delay: var(--ld, 0s); }
+.ransom > span.sp { background: none !important; box-shadow: none; width: 0.3em; }
+@keyframes letterjit { 0%, 100% { translate: 0 0; } 50% { translate: 0 -2px; } }
+.l0 { background: #d9c8ac; color: #1d0f0a; font-family: Georgia, serif; }
+.l1 { background: #0b0707; color: #e9e1d6; font-family: var(--marker); border: 1px solid #3a1418; }
+.l2 { background: #fff4e6; color: #b3121b; font-family: Impact, 'Arial Black', sans-serif; }
+.l3 { background: #e0242f; color: #fff; font-family: var(--marker); }
+.l4 { background: #e6ddd0; color: #1d0f0a; font-family: 'Courier New', monospace; font-weight: 700; }
+.l5 { background: #2a2a2a; color: #f2f2f2; font-family: Georgia, serif; font-style: italic; }
+
+/* paper strips behind section blurbs and taped labels */
+.sechead p { display: inline-block; background: url(art/paper-torn.png) center / 100% 100% no-repeat; color: #1d0f0a; padding: 10px 22px 12px; transform: rotate(-1deg); }
+.tape { background: url(art/tape.png) center / 100% 100% no-repeat; clip-path: none; opacity: 0.9; width: 110px; height: 34px; margin-left: -55px; top: -16px; }
+
+/* barbed wire dividers between sections */
+section.block + section.block::before { content: ''; display: block; height: 36px; margin: -36px 0 28px; background: url(art/barbed-wire.png) center / auto 36px repeat-x; opacity: 0.55; }
+
+/* money raining in the sell box */
+.cta { overflow: hidden; }
+.cash { position: absolute; top: -90px; pointer-events: none; opacity: 0.85; animation: cashfall linear infinite; will-change: transform; z-index: 0; }
+.cta > *:not(.cash) { position: relative; z-index: 1; }
+@keyframes cashfall { 0% { transform: translateY(0) rotate(0deg) skewX(0); } 25% { transform: translateY(120px) rotate(40deg) skewX(10deg); } 50% { transform: translateY(240px) rotate(-20deg) skewX(-10deg); } 75% { transform: translateY(360px) rotate(30deg) skewX(8deg); } 100% { transform: translateY(520px) rotate(-10deg) skewX(0); } }
+
+/* product photo placeholders become polaroids */
+.ph { background: #120909; border: 10px solid #e6ddd0; border-bottom-width: 34px; box-shadow: 4px 6px 14px rgba(0, 0, 0, 0.6); }
+
+@media (max-width: 640px) {
+  .hero-art .bust { display: none; }
+  .hero-text .eyebrow img { width: 50px; }
+  .keyband { height: 22px; background-size: auto 22px; }
+  .ph { border-width: 6px; border-bottom-width: 20px; }
+  .sechead p { padding: 8px 16px 10px; }
+}
+@media (prefers-reduced-motion: reduce) { .cash { display: none; } }

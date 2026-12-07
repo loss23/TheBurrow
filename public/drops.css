@@ -140,3 +140,12 @@
 @media (prefers-reduced-motion: reduce) {
   .burrow *, .burrow *::before, .burrow *::after { animation: none !important; }
 }
+
+/* underground art (public/art) */
+.burrow .art { height: auto; }
+.statue { top: 118px; left: 26%; width: 120px; z-index: 4; filter: brightness(0.7); }
+.graverose { top: 238px; left: 36%; width: 34px; z-index: 5; transform: rotate(-60deg); }
+.skyeye { top: 26px; left: 46%; width: 90px; z-index: 1; opacity: 0.35; animation: skyeye 8s ease-in-out infinite alternate; will-change: transform, opacity; }
+@keyframes skyeye { to { transform: translateY(-8px); opacity: 0.6; } }
+.buried { z-index: 2; opacity: 0.6; transform: rotate(var(--r)); filter: sepia(0.4) brightness(0.65); }
+@media (max-width: 640px) { .statue { left: 4%; width: 90px; top: 172px; } .graverose { display: none; } .buried { display: none; } }

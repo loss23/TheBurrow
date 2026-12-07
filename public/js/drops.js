@@ -52,6 +52,9 @@ function surface() {
   </svg>
   <svg class="layer graveyard grass a" aria-hidden="true" viewBox="0 0 1440 170" preserveAspectRatio="xMidYMax slice"><g stroke="#1f1a12" stroke-width="2" stroke-linecap="round" fill="none">${tufts(0)}</g></svg>
   <svg class="layer graveyard grass b" aria-hidden="true" viewBox="0 0 1440 170" preserveAspectRatio="xMidYMax slice"><g stroke="#2a2216" stroke-width="2" stroke-linecap="round" fill="none">${tufts(1)}</g></svg>
+  <img class="layer art statue" src="art/angel-weeping.png" alt="" decoding="async">
+  <img class="layer art graverose" src="art/rose.png" alt="" decoding="async">
+  <img class="layer art skyeye" src="art/all-seeing-eye.png" alt="" decoding="async">
   <div class="layer fogsurf a"></div><div class="layer fogsurf b"></div>`;
 }
 
@@ -102,6 +105,11 @@ function underground() {
       <path d="M1160 0 C 1150 60, 1180 100, 1166 170" stroke-width="4"></path>
     </g>
   </svg>
+  <img class="layer art buried" src="art/money-stack.png" alt="" loading="lazy" style="top: 1180px; left: 4%; width: 200px; --r: 14deg">
+  <img class="layer art buried" src="art/cassette.png" alt="" loading="lazy" style="top: 1010px; right: 3%; width: 170px; --r: -18deg">
+  <img class="layer art buried" src="art/skull.png" alt="" loading="lazy" style="top: 860px; left: 2%; width: 110px; --r: 22deg">
+  <img class="layer art buried" src="art/coin.png" alt="" loading="lazy" style="top: 700px; right: 6%; width: 60px; --r: 0deg">
+  <img class="layer art buried" src="art/column.png" alt="" loading="lazy" style="top: 1240px; right: 14%; width: 90px; --r: 78deg">
   ${[[17, 0], [43, 1.3], [71, 2.2], [88, 0.7]].map(([x, d]) => `<span class="layer drip" style="left: ${x}%; top: 304px; --fall: 210px; animation-delay: ${d}s"></span>`).join('')}`;
 }
 
