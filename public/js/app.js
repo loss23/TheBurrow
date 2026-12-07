@@ -332,24 +332,35 @@ function shopPanel(me, official) {
   }
   box.innerHTML = `<h3 class="hd" style="margin: 0; font-size: 26px">${title}</h3>
     <p class="dim" style="margin: 4px 0 12px">${official ? 'Required for official drops.' : 'Required to sell.'} Your merch is imported from Shopify automatically, beats and songs link to a Shopify product, and every sale shows up as an order in your Shopify admin. Buyers still pay here through Stripe.</p>
-    <details ${official ? '' : 'open'}><summary class="hd" style="cursor: pointer; font-size: 18px">How to get your Admin API token (2 minutes)</summary>
+    <details ${official ? '' : 'open'}><summary class="hd" style="cursor: pointer; font-size: 18px">How to connect (about 5 minutes)</summary>
       <ol style="margin: 10px 0 14px; padding-left: 22px; line-height: 1.6">
-        <li>In Shopify admin go to <b>Settings → Apps and sales channels → Develop apps</b> (allow custom app development if asked) and press <b>Create an app</b>. Name it “The Burrow”.</li>
-        <li>Under <b>Configuration → Admin API integration</b>, tick <b>write_orders</b> and <b>read_products</b>, and save.</li>
-        <li>Press <b>Install app</b>, then reveal and copy the <b>Admin API access token</b> (starts with shpat_). Shopify shows it only once.</li>
-        <li>Your store address is the <b>myshopify.com</b> one under <b>Settings → Domains</b>.</li>
+        <li>In Shopify admin open <b>Settings → Apps → Develop apps</b> and press <b>Build apps in Dev Dashboard</b> (or go to <b>dev.shopify.com</b>). Press <b>Create app</b> and name it “The Burrow”.</li>
+        <li>In the app’s version settings, set the App URL to <b>https://shopify.dev/apps/default-app-home</b>, add the access scopes <b>write_orders</b> and <b>read_products</b>, and <b>release</b> the version.</li>
+        <li>From the app’s home, <b>install</b> it on your store and approve the permissions.</li>
+        <li>Open the app’s <b>Settings</b> and copy the <b>Client ID</b> and <b>Client secret</b> into the boxes below. Your store address is the <b>myshopify.com</b> one under <b>Settings → Domains</b>.</li>
       </ol>
-      <p class="dim" style="font-size: 16px; margin: 0 0 12px">The token stays on The Burrow’s server and is never shown again, not even to you. To cut access, uninstall the app in Shopify.</p>
+      <p class="dim" style="font-size: 16px; margin: 0 0 8px">Make the app from the same Shopify account that owns the store, or Shopify won’t let it connect. The secret stays on The Burrow’s server and is never shown again. To cut access, uninstall the app in Shopify.</p>
       <p class="dim" style="font-size: 16px; margin: 0 0 12px">Tag beat and song products “beat” or “song” in Shopify so they aren’t imported as merch.</p></details>
     <form class="form" data-shopform>
-      <label>Store address<input name="domain" placeholder="your-store.myshopify.com" autocapitalize="off" spellcheck="false" required></label>
-      <label>Admin API access token<input name="token" type="password" placeholder="shpat_…" autocapitalize="off" spellcheck="false" autocomplete="off" required></label>
-      <div class="full"><button class="btn red">Connect store</button></div></form>`;
+      <label class="full">Store address<input name="domain" placeholder="your-store.myshopify.com" autocapitalize="off" spellcheck="false" required></label>
+      <label data-mode="new">Client ID<input name="clientId" autocapitalize="off" spellcheck="false" autocomplete="off"></label>
+      <label data-mode="new">Client secret<input name="clientSecret" type="password" autocapitalize="off" spellcheck="false" autocomplete="off"></label>
+      <label data-mode="old" class="full" hidden>Admin API access token (older apps made in Shopify admin)<input name="token" type="password" placeholder="shpat_…" autocapitalize="off" spellcheck="false" autocomplete="off"></label>
+      <div class="full" style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center"><button class="btn red">Connect store</button>
+        <button type="button" class="linkbtn" data-switch>I have an older app with a shpat_ token</button></div></form>`;
+  const sf = box.querySelector('[data-shopform]');
+  let oldMode = false;
+  sf.querySelector('[data-switch]').onclick = e => {
+    oldMode = !oldMode;
+    sf.querySelectorAll('[data-mode="new"]').forEach(x => { x.hidden = oldMode; });
+    sf.querySelector('[data-mode="old"]').hidden = !oldMode;
+    e.currentTarget.textContent = oldMode ? 'Use a Client ID and secret instead' : 'I have an older app with a shpat_ token';
+  };
   box.querySelector('[data-shopform]').onsubmit = e => {
     e.preventDefault();
     const f = e.target;
     busy(e.submitter, async () => {
-      const r = await call('connectShopify', { domain: f.domain.value, token: f.token.value, official });
+      const r = await call('connectShopify', oldMode ? { domain: f.domain.value, token: f.token.value, official } : { domain: f.domain.value, clientId: f.clientId.value, clientSecret: f.clientSecret.value, official });
       f.reset();
       toast(`Connected ${r.shopName}. Imported ${r.synced} merch item${r.synced === 1 ? '' : 's'}.`);
       await api.refreshProfile(); sell();

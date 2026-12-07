@@ -49,16 +49,49 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
   }
 
   // the store connection of an owner (uid) or of The Burrow ('official'), with its private token
+  // private credentials live in configPrivate/officialShop (The Burrow) or usersPrivate/{uid} under shopify:
+  // { token } for older admin-made apps, or { clientId, clientSecret, accessToken, tokenExp } for Dev Dashboard apps
+  const credPath = owner => owner === 'official' ? 'configPrivate/officialShop' : `usersPrivate/${owner}`;
   async function storeOf(owner) {
-    if (owner === 'official') {
-      const [pub, priv] = await Promise.all([get('config/officialShop'), get('configPrivate/officialShop')]);
-      return pub && priv?.token ? { ...pub, token: priv.token, official: true } : null;
-    }
-    const [u, priv] = await Promise.all([get(`users/${owner}`), get(`usersPrivate/${owner}`)]);
-    return u?.shopify && priv?.shopifyAdminToken ? { ...u.shopify, token: priv.shopifyAdminToken, official: false, owner } : null;
+    const [pub, priv] = await Promise.all([get(owner === 'official' ? 'config/officialShop' : `users/${owner}`), get(credPath(owner))]);
+    const info = owner === 'official' ? pub : pub?.shopify;
+    const cred = owner === 'official' ? priv : priv?.shopify;
+    if (!info || !(cred?.token || (cred?.clientId && cred?.clientSecret))) return null;
+    return { ...info, cred, credOwner: owner, official: owner === 'official', owner };
   }
 
-  async function shopGraphQL({ domain, token }, query, variables) {
+  // Dev Dashboard apps: swap Client ID + secret for an access token (lasts 24 hours)
+  async function clientCredentials(domain, clientId, clientSecret) {
+    let res;
+    try {
+      res = await fetchFn(`https://${domain}/admin/oauth/access_token`, {
+        method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+        body: new URLSearchParams({ grant_type: 'client_credentials', client_id: clientId, client_secret: clientSecret }).toString(),
+      });
+    } catch { fail('failed-precondition', 'Couldn’t reach that Shopify store. Check the address.'); }
+    const body = await res.json().catch(() => ({}));
+    if (res.status === 404) fail('invalid-argument', 'No Shopify store at that address.');
+    const code = String(body.error || body.errors || '');
+    if (/shop_not_permitted/.test(code)) fail('invalid-argument', 'Shopify only allows this when the app was made in the same Shopify organization as the store. Create the app from your own store’s Dev Dashboard.');
+    if (!res.ok || !body.access_token) {
+      if (res.status === 400 || res.status === 401 || /invalid_client|unauthorized/i.test(code)) fail('invalid-argument', 'Shopify didn’t accept that Client ID and secret. Check both, and that the app is installed on this store.');
+      fail('failed-precondition', `Shopify answered ${res.status}${code ? ` (${code})` : ''}. Try again in a minute.`);
+    }
+    return { accessToken: body.access_token, tokenExp: now() + (Number(body.expires_in) || 86399) * 1000, scope: body.scope || '' };
+  }
+
+  async function tokenFor(store) {
+    const c = store.cred;
+    if (c.token) return c.token;
+    if (c.accessToken && c.tokenExp - 10 * 60e3 > now()) return c.accessToken;
+    const t = await clientCredentials(store.domain, c.clientId, c.clientSecret);
+    Object.assign(c, { accessToken: t.accessToken, tokenExp: t.tokenExp });
+    if (store.credOwner) await db.doc(credPath(store.credOwner)).set(store.official ? { accessToken: t.accessToken, tokenExp: t.tokenExp } : { shopify: { ...c } }, { merge: true });
+    return t.accessToken;
+  }
+
+  async function shopGraphQL(store, query, variables) {
+    const domain = store.domain, token = store.token || await tokenFor(store);
     let res;
     try {
       res = await fetchFn(`https://${domain}/admin/api/${SHOP_API}/graphql.json`, {
@@ -138,19 +171,25 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     if (official && !isAdmin(user)) fail('permission-denied', 'Only The Burrow’s admins can connect the official store.');
     const c = L.checkShopify(data);
     if (c.error) fail('invalid-argument', c.error);
-    const d = await shopGraphQL(c.shop, '{ shop { name currencyCode } currentAppInstallation { accessScopes { handle } } }');
+    let cred;
+    if (c.shop.token) cred = { token: c.shop.token };
+    else {
+      const t = await clientCredentials(c.shop.domain, c.shop.clientId, c.shop.clientSecret);
+      cred = { clientId: c.shop.clientId, clientSecret: c.shop.clientSecret, accessToken: t.accessToken, tokenExp: t.tokenExp };
+    }
+    const d = await shopGraphQL({ domain: c.shop.domain, cred }, '{ shop { name currencyCode } currentAppInstallation { accessScopes { handle } } }');
     const scopes = new Set((d.currentAppInstallation?.accessScopes || []).map(x => x.handle));
     const has = s => scopes.has(s) || (s.startsWith('read_') && scopes.has('write_' + s.slice(5)));
     const missing = L.SHOPIFY_SCOPES.filter(s => !has(s));
-    if (missing.length) fail('invalid-argument', `Your custom app is missing these permissions: ${missing.join(', ')}. Add them under Configuration → Admin API scopes, reinstall the app and paste the new token.`);
+    if (missing.length) fail('invalid-argument', `Your Shopify app is missing these permissions: ${missing.join(', ')}. Add them to the app’s access scopes, release a new version, approve it on your store, then connect again.`);
     const info = { domain: c.shop.domain, shopName: String(d.shop?.name || c.shop.domain).slice(0, 80), currency: d.shop?.currencyCode || null, connectedAt: now() };
     if (official) {
       await db.doc('config/officialShop').set({ ...info, by: user.uid });
-      await db.doc('configPrivate/officialShop').set({ token: c.shop.token });
+      await db.doc('configPrivate/officialShop').set(cred);
       await refreshListings(['official', '==', true], { shop: true, payoutsReady: true });
     } else {
       await db.doc(`users/${user.uid}`).set({ shopify: info, shopifyConnected: true, updatedAt: ts() }, { merge: true });
-      await db.doc(`usersPrivate/${user.uid}`).set({ shopifyAdminToken: c.shop.token }, { merge: true });
+      await db.doc(`usersPrivate/${user.uid}`).set({ shopify: cred }, { merge: true });
       const u = await get(`users/${user.uid}`);
       await refreshListings(['sellerId', '==', user.uid], { shop: true, payoutsReady: !!u?.payoutsReady });
     }
@@ -167,7 +206,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
       await refreshListings(['official', '==', true], { shop: false });
     } else {
       await db.doc(`users/${user.uid}`).set({ shopify: null, shopifyConnected: false, updatedAt: ts() }, { merge: true });
-      await db.doc(`usersPrivate/${user.uid}`).set({ shopifyAdminToken: null }, { merge: true });
+      await db.doc(`usersPrivate/${user.uid}`).set({ shopify: null }, { merge: true });
       await refreshListings(['sellerId', '==', user.uid], { shop: false });
     }
     return { ok: true };

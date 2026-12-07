@@ -118,12 +118,23 @@ export function countdown(at, now = Date.now()) {
 export const SHOPIFY_SCOPES = ['write_orders', 'read_products'];
 export const cleanShopDomain = d => String(d || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
 export function checkShopify(d = {}) {
-  const domain = cleanShopDomain(d.domain), token = String(d.token || '').trim();
+  const domain = cleanShopDomain(d.domain);
   if (!domain) return { error: 'Enter your store address.' };
   if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(domain)) return { error: 'Use your store’s myshopify.com address, like your-store.myshopify.com.' };
-  if (!token) return { error: 'Enter the Admin API access token from your custom app.' };
-  if (!/^shp(at|ca)_[A-Za-z0-9]{16,80}$/.test(token)) return { error: 'That isn’t an Admin API access token. It starts with shpat_ and is shown once when you install your custom app.' };
-  return { shop: { domain, token } };
+  const token = String(d.token || '').trim();
+  if (token) {
+    // older apps made in the Shopify admin before 2026 show a permanent shpat_ token
+    if (!/^shp(at|ca)_[A-Za-z0-9]{16,80}$/.test(token)) return { error: 'That isn’t an Admin API access token (it starts with shpat_). Apps made in Shopify’s Dev Dashboard use a Client ID and secret instead.' };
+    return { shop: { domain, token } };
+  }
+  // apps made in Shopify's Dev Dashboard: Client ID + Client secret (exchanged for 24-hour tokens on the server)
+  const clientId = String(d.clientId || '').trim(), clientSecret = String(d.clientSecret || '').trim();
+  if (!clientId) return { error: 'Enter your app’s Client ID.' };
+  if (!clientSecret) return { error: 'Enter your app’s Client secret.' };
+  if (!/^[A-Za-z0-9_-]{16,100}$/.test(clientId)) return { error: 'That doesn’t look like a Client ID. Copy it from your app’s Settings in the Dev Dashboard.' };
+  if (!/^[A-Za-z0-9_-]{16,160}$/.test(clientSecret)) return { error: 'That doesn’t look like a Client secret. Copy it from your app’s Settings in the Dev Dashboard.' };
+  if (clientId === clientSecret) return { error: 'The Client ID and Client secret are two different values.' };
+  return { shop: { domain, clientId, clientSecret } };
 }
 
 // Which Shopify variant each size of a listing sells (so Shopify's inventory goes down). '' = no size.

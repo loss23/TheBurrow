@@ -23,10 +23,18 @@ function setup() {
     { id: 'gid://shopify/Product/3', title: 'Coffin Bounce', description: '', productType: 'Beat', tags: ['beat'], isGiftCard: false, featuredMedia: null,
       variants: { nodes: [{ id: 'gid://shopify/ProductVariant/31', title: 'Default Title', price: '30.00', availableForSale: true }] } },
   ], scopes: ['write_orders', 'read_products'] };
+  shop.grants = 0;
   const shopFetch = async (url, opts) => {
     const tok = opts.headers['X-Shopify-Access-Token'];
     const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
     if (url.includes('nostore')) return reply(404, {});
+    if (url.endsWith('/admin/oauth/access_token')) {
+      const f = new URLSearchParams(opts.body);
+      if (url.includes('other-org')) return reply(400, { error: 'shop_not_permitted' });
+      if (f.get('grant_type') !== 'client_credentials' || f.get('client_id') !== 'cid0123456789abcdef' || f.get('client_secret') !== 'shpss_secret0123456789') return reply(401, { error: 'invalid_client' });
+      shop.grants++;
+      return reply(200, { access_token: 'shpat_goodtoken1234567890', scope: 'write_orders,read_products', expires_in: 86399 });
+    }
     if (tok !== 'shpat_goodtoken1234567890') return reply(401, {});
     const { query, variables } = JSON.parse(opts.body);
     if (query.includes('currentAppInstallation')) return reply(200, { data: { shop: { name: 'Grave Goods', currencyCode: 'USD' }, currentAppInstallation: { accessScopes: shop.scopes.map(handle => ({ handle })) } } });
@@ -194,6 +202,7 @@ test('shopify: connect needs an admin token with the right permissions; everythi
   const t = setup();
   await assert.rejects(t.h.saveListing(seller, beat), /Connect your Shopify store/);
   await assert.rejects(t.h.connectShopify(seller, { domain: 'grave-goods.myshopify.com', token: 'storefronttoken12345678' }), /Admin API access token/);
+  await assert.rejects(t.h.connectShopify(seller, { domain: 'grave-goods.myshopify.com' }), /Client ID/);
   await assert.rejects(t.h.connectShopify(seller, { domain: 'grave.com', token: SHOP.token }), /myshopify\.com/);
   await assert.rejects(t.h.connectShopify(seller, { ...SHOP, token: 'shpat_wrongtoken123456789' }), /didn’t accept/);
   await assert.rejects(t.h.connectShopify(seller, { domain: 'nostore.myshopify.com', token: SHOP.token }), /No Shopify store/);
@@ -204,7 +213,7 @@ test('shopify: connect needs an admin token with the right permissions; everythi
   const info = await t.h.connectShopify(seller, { domain: 'https://Grave-Goods.myshopify.com/admin', token: SHOP.token });
   assert.equal(info.domain, 'grave-goods.myshopify.com');
   assert.equal(info.synced, 2);
-  assert.equal(t.db.read('usersPrivate/sel').shopifyAdminToken, SHOP.token);
+  assert.equal(t.db.read('usersPrivate/sel').shopify.token, SHOP.token);
   const me = await t.h.me(seller);
   assert.equal(me.shopify.shopName, 'Grave Goods');
   assert.equal(JSON.stringify(me).includes('shpat_'), false); // token never leaves the server
@@ -238,4 +247,29 @@ test('shopify: connect needs an admin token with the right permissions; everythi
   assert.equal(t.db.read('listings/shp_sel_1').active, false);
   const all = await t.h.syncAll();
   assert.ok(Array.isArray(all));
+});
+
+test('shopify Dev Dashboard apps: Client ID + secret become 24-hour tokens that refresh on their own', async () => {
+
+  const t = setup();
+
+
+  const APP = { domain: 'grave-goods.myshopify.com', clientId: 'cid0123456789abcdef', clientSecret: 'shpss_secret0123456789' };
+  await assert.rejects(t.h.connectShopify(seller, { ...APP, clientSecret: 'shpss_wrongsecret0000000' }), /didn’t accept that Client ID/);
+  await assert.rejects(t.h.connectShopify(seller, { ...APP, domain: 'other-org.myshopify.com' }), /same Shopify organization/);
+  const info = await t.h.connectShopify(seller, APP);
+  assert.equal(info.shopName, 'Grave Goods');
+  assert.equal(info.synced, 2);
+  const cred = t.db.read('usersPrivate/sel').shopify;
+  assert.equal(cred.clientId, APP.clientId);
+  assert.equal(cred.accessToken, 'shpat_goodtoken1234567890');
+  assert.ok(cred.tokenExp > Date.now());
+  const grants = t.shop.grants;
+  await t.h.syncShopify(seller, {});
+  assert.equal(t.shop.grants, grants); // cached token reused
+  t.db.put('usersPrivate/sel', { shopify: { ...cred, tokenExp: Date.now() - 1 } });
+  await t.h.syncShopify(seller, {});
+  assert.equal(t.shop.grants, grants + 1); // expired token refreshed
+  assert.ok(t.db.read('usersPrivate/sel').shopify.tokenExp > Date.now());
+  assert.equal(JSON.stringify(await t.h.me(seller)).includes('shpss_'), false);
 });
