@@ -47,51 +47,6 @@ P['all-seeing-eye'] = svg(360, 330, f'''
 <text x="180" y="326" text-anchor="middle" font-family="Georgia, serif" font-size="20" letter-spacing="6" fill="{BONE}">ΝΟΒΟΔΥ ΙΣ ΣΑΦΕ</text>
 ''')
 
-# ---------- angel statues ----------
-P['angel-weeping'] = svg(420, 560, f'''
-<path d="M150 150 C 60 120, 10 200, 20 300 C 40 250, 70 240, 90 250 C 50 290, 40 350, 60 420 C 80 360, 110 330, 140 320 Z" fill="url(#stone)" stroke="{STONE3}" stroke-width="3"/>
-<path d="M270 150 C 360 120, 410 200, 400 300 C 380 250, 350 240, 330 250 C 370 290, 380 350, 360 420 C 340 360, 310 330, 280 320 Z" fill="url(#stone)" stroke="{STONE3}" stroke-width="3"/>
-<g stroke="{STONE3}" stroke-width="2" fill="none" opacity="0.8"><path d="M40 220 c 30 -10, 60 0, 90 -6 M36 270 c 30 -6, 60 4, 90 -4 M56 330 c 26 -6, 50 4, 76 -2 M380 220 c -30 -10, -60 0, -90 -6 M384 270 c -30 -6, -60 4, -90 -4 M364 330 c -26 -6, -50 4, -76 -2"/></g>
-<path d="M150 230 C 140 330, 120 430, 110 540 L 310 540 C 300 430, 280 330, 270 230 C 250 200, 170 200, 150 230 Z" fill="url(#stone)" stroke="{STONE3}" stroke-width="3"/>
-<g stroke="{STONE3}" stroke-width="2.5" fill="none" opacity="0.7"><path d="M170 260 C 165 360, 150 450, 140 540 M210 250 C 212 360, 205 450, 205 540 M250 260 C 256 360, 268 450, 278 540"/></g>
-<ellipse cx="210" cy="150" rx="46" ry="56" fill="url(#stone)" stroke="{STONE3}" stroke-width="3"/>
-<path d="M166 132 C 170 90, 250 88, 256 132 C 240 112, 180 112, 166 132 Z" fill="{STONE2}"/>
-<path d="M150 210 C 170 170, 196 150, 214 160 C 232 150, 256 170, 272 210 C 250 226, 172 226, 150 210 Z" fill="url(#stone)" stroke="{STONE3}" stroke-width="3"/>
-<path d="M176 168 C 186 150, 206 142, 212 162 M240 166 C 232 150, 214 144, 210 162" stroke="{STONE3}" stroke-width="2.5" fill="none"/>
-<path d="M198 196 c 0 20, -4 40, 2 70 M226 196 c 2 30, -2 50, 4 84" stroke="{RED}" stroke-width="4" fill="none"/>
-<path d="M236 90 l 12 40 l -10 26 l 16 30 M120 420 l 30 20 l -6 30 l 24 22" stroke="{DARK}" stroke-width="2.5" fill="none"/>
-<rect x="90" y="530" width="240" height="26" fill="{STONE2}" stroke="{STONE3}" stroke-width="3"/>
-''')
-
-P['angel-bust'] = svg(320, 380, f'''
-<path d="M110 120 C 40 60, 0 120, 10 200 C 30 160, 60 160, 80 170 C 50 200, 50 250, 70 290 Z" fill="url(#stone)" stroke="{STONE3}" stroke-width="3"/>
-<path d="M210 120 C 280 60, 320 120, 310 200 C 290 160, 260 160, 240 170 C 270 200, 270 250, 250 290 Z" fill="url(#stone)" stroke="{STONE3}" stroke-width="3"/>
-<path d="M90 300 C 90 240, 120 220, 160 220 C 200 220, 230 240, 230 300 L 250 360 L 70 360 Z" fill="url(#stone)" stroke="{STONE3}" stroke-width="3"/>
-<path d="M142 200 v 26 M178 200 v 26" stroke="{STONE3}" stroke-width="10"/>
-<ellipse cx="160" cy="140" rx="50" ry="64" fill="url(#stone)" stroke="{STONE3}" stroke-width="3"/>
-<path d="M110 120 C 110 64, 210 64, 210 120 C 200 96, 180 90, 160 92 C 140 90, 120 96, 110 120 Z" fill="{STONE2}"/>
-<path d="M128 132 c 8 -6, 18 -6, 26 0 M168 132 c 8 -6, 18 -6, 26 0" stroke="{STONE3}" stroke-width="3" fill="none"/>
-<path d="M134 138 l 12 12 M146 138 l -12 12 M174 138 l 12 12 M186 138 l -12 12" stroke="{RED}" stroke-width="4"/>
-<path d="M160 146 l -6 22 h 12 M148 182 c 8 6, 16 6, 24 0" stroke="{STONE3}" stroke-width="3" fill="none"/>
-<path d="M140 150 c 0 16, -4 30, 0 50 M180 150 c 2 20, -2 34, 2 60" stroke="{RED}" stroke-width="3.5" fill="none" opacity="0.9"/>
-<ellipse cx="160" cy="58" rx="58" ry="14" fill="none" stroke="{BONE}" stroke-width="5"/>
-<path d="M196 50 l 10 -6 l 4 10" stroke="{DARK}" stroke-width="4" fill="none"/>
-<path d="M200 72 l -8 24 l 10 18 l -6 20 M100 260 l 24 10 l 4 24" stroke="{DARK}" stroke-width="2.5" fill="none"/>
-''')
-
-P['cherub'] = svg(300, 260, f'''
-<path d="M120 120 C 60 70, 10 100, 20 160 C 40 130, 70 130, 90 140 Z" fill="url(#stone)" stroke="{STONE3}" stroke-width="3"/>
-<path d="M180 120 C 240 70, 290 100, 280 160 C 260 130, 230 130, 210 140 Z" fill="url(#stone)" stroke="{STONE3}" stroke-width="3"/>
-<ellipse cx="150" cy="190" rx="56" ry="50" fill="url(#stone)" stroke="{STONE3}" stroke-width="3"/>
-<circle cx="150" cy="110" r="52" fill="url(#stone)" stroke="{STONE3}" stroke-width="3"/>
-<path d="M104 90 c 6 -30, 20 -40, 30 -30 c 4 -14, 30 -14, 34 2 c 14 -8, 30 6, 26 26" stroke="{STONE3}" stroke-width="3" fill="{STONE2}"/>
-<path d="M126 106 l 12 12 M138 106 l -12 12 M162 106 l 12 12 M174 106 l -12 12" stroke="{RED}" stroke-width="4"/>
-<path d="M136 138 c 10 8, 20 8, 28 0" stroke="{STONE3}" stroke-width="3" fill="none"/>
-<ellipse cx="150" cy="40" rx="44" ry="10" fill="none" stroke="{BONE}" stroke-width="4" stroke-dasharray="70 14 40 200"/>
-<path d="M118 150 c 10 10, 4 30, 12 40 M180 150 c -6 14, 4 26, -2 40" stroke="{STONE3}" stroke-width="2" fill="none"/>
-''')
-
-# ---------- Greek ----------
 P['column'] = svg(200, 520, f'''
 <path d="M20 30 C 20 6, 60 6, 60 30 C 60 46, 40 50, 34 40 M180 30 C 180 6, 140 6, 140 30 C 140 46, 160 50, 166 40" stroke="{BONE}" stroke-width="6" fill="none"/>
 <rect x="24" y="34" width="152" height="24" fill="{BONE}"/>
@@ -225,9 +180,5 @@ P['skull'] = svg(240, 260, f'''<path d="M120 20 C 50 20, 20 70, 24 120 C 26 150,
 <path d="M76 186 V 214 M98 188 V 216 M120 188 V 216 M142 188 V 216 M164 186 V 214" stroke="{DARK}" stroke-width="4"/>
 <circle cx="84" cy="118" r="6" fill="{RED}"/><circle cx="156" cy="118" r="6" fill="{RED}"/>
 <path d="M150 30 l -10 30 l 14 16" stroke="{DARK}" stroke-width="3" fill="none"/>''')
-
-P['halo-broken'] = svg(260, 90, f'''<path d="M30 46 C 30 20, 230 20, 230 46" stroke="#ffd98a" stroke-width="9" fill="none"/>
-<path d="M30 46 C 40 70, 110 76, 140 72 M168 70 C 200 66, 226 60, 230 46" stroke="#ffd98a" stroke-width="9" fill="none"/>
-<path d="M146 60 l 8 -6 l 6 14" stroke="#ffd98a" stroke-width="4" fill="none"/>''', filt='wobble')
 
 P['star'] = svg(160, 160, f'''<path d="M80 8 L 98 58 L 152 60 L 110 92 L 126 146 L 80 116 L 34 146 L 50 92 L 8 60 L 62 58 Z" fill="none" stroke="{RED}" stroke-width="6"/>''', filt='wobble')

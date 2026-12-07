@@ -127,7 +127,7 @@ async function home(section) {
         <p style="margin: 0; max-width: 520px; font-size: 24px" class="dim">merch, beats &amp; songs from the underground, dug up straight from the grave. shows booked through Nightdrive.</p>
         <div style="display: flex; flex-wrap: wrap; gap: 16px"><a href="#/merch" class="btn red">Shop the drop</a><a href="#/beats" class="btn">Browse beats</a></div>
       </div>
-      <div class="hero-art"><img class="bust" src="art/angel-bust.png" alt="" decoding="async"><img class="halo" src="art/halo-broken.png" alt="" decoding="async">${bunny}<img class="sticker" src="art/explicit-sticker.png" alt="" decoding="async"></div>
+      <div class="hero-art">${bunny}<img class="sticker" src="art/explicit-sticker.png" alt="" decoding="async"></div>
     </header>`)
     + `<div class="keyband" aria-hidden="true"></div><div class="ticker" aria-hidden="true"><span>${'✕ THE BURROW ✕ MERCH ✕ BEATS ✕ SONGS ✕ SHOWS '.repeat(8)}</span></div><div class="keyband" aria-hidden="true" style="animation-direction: reverse"></div>`
     + wrap(`
