@@ -417,3 +417,30 @@ section.block + section.block::before { content: ''; display: block; height: 36p
 
 .form.shopform { grid-template-columns: 1fr auto; align-items: end; }
 @media (max-width: 640px) { .form.shopform { grid-template-columns: 1fr; } .form.shopform .btn { width: 100%; } }
+
+/* =================== phone cleanup =================== */
+.btn.red, .btn.red:hover { color: #fff6ef; text-shadow: 0 1px 0 rgba(0, 0, 0, 0.35); }
+@media (max-width: 640px) {
+  /* all six links fit on one row, no sideways scrolling or cut-off words */
+  nav.top .links { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0 0 2px; overflow: visible; font-size: clamp(13px, 3.9vw, 16px); }
+  nav.top .links a { padding: 9px 0; text-align: center; white-space: nowrap; min-width: 0; }
+  nav.top { padding-bottom: 12px; }
+
+  /* footer links in a tidy 3 x 2 grid */
+  footer.bottom .links { display: grid !important; grid-template-columns: repeat(3, 1fr); gap: 4px 0 !important; width: 100%; max-width: 320px; }
+  footer.bottom .links a { padding: 10px 0; }
+
+  /* hero: keep the drop tag clear of the art, give the title room */
+  .hero-text .eyebrow { flex-wrap: wrap; gap: 10px; }
+  h1.title { font-size: clamp(44px, 14vw, 60px); }
+  .hero-text > div:last-child { display: flex; gap: 10px; }
+
+  /* cards: equal heights in each row, buttons pinned to the bottom */
+  .grid .card { height: 100%; }
+  .grid .card > .btn:last-child, .grid .card > a.btn:last-child { margin-top: auto; }
+
+  /* payouts / panels: status pill and button share the row cleanly */
+  .panel .pill { flex: 0 0 auto; }
+}
+/* sold-out stamp stays readable over photos and placeholders */
+.soldout { inset: 50% -6% auto -6%; margin-top: -0.7em; padding: 2px 0; background: rgba(8, 4, 4, 0.82); border-top: 2px solid var(--accent); border-bottom: 2px solid var(--accent); z-index: 1; }

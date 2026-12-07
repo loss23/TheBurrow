@@ -114,6 +114,7 @@
   .crate .stencil { font-size: 18px; }
   .stratum { min-height: 80vh; padding: 70px 14px; }
   .surface .moon { right: 6%; width: 60px; height: 60px; }
+  .surface .hint { bottom: 64px; font-size: 15px; white-space: nowrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   .dig *, .dig *::before, .dig *::after { animation: none !important; transition: none !important; }
