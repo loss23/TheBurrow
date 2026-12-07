@@ -46,16 +46,14 @@ wrangler.toml          the Worker, its R2 bucket and settings
 
 ### 1. Firebase (Spark plan, free)
 
-1. At <https://console.firebase.google.com>, create a project, for example `theburrow`.
+1. The project is `theburrow-e693a`, and its web config is already in `public/firebase-config.js`.
 2. **Authentication → Sign-in method:** turn on **Google** and **Email/Password**. Under **Settings → Authorized domains**, add `theburrow.creynolds1126-2006.workers.dev` and `loss23.github.io`.
 3. **Firestore Database:** create it in production mode.
-4. **Project settings → Your apps → Web app (</>):** register an app and paste its config into `public/firebase-config.js`.
-5. **Project settings → Service accounts → Generate new private key.** Keep the JSON private. You'll paste it into Cloudflare in step 3.
-6. Put the project ID in `wrangler.toml` (`FIREBASE_PROJECT_ID`) and deploy the rules:
+4. **Project settings → Service accounts → Generate new private key.** Keep the JSON private. You'll paste it into Cloudflare in step 3.
+5. Deploy the security rules (the project ID is already in `.firebaserc` and `wrangler.toml`):
    ```sh
    npm install -g firebase-tools
    firebase login
-   firebase use --add        # pick the new project
    firebase deploy --only firestore
    ```
 
