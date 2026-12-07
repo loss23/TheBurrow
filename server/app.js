@@ -135,7 +135,7 @@ export async function handleRequest(req, env, deps) {
   if (req.method !== 'POST') return json({ error: { message: 'Not found' } }, 404, cors);
 
   try { getApp(); }
-  catch (e) { console.error('Setup failed:', e.message); return json({ error: { code: 'internal', message: 'Payments aren’t configured on the server yet.' } }, 500, cors); }
+  catch (e) { console.error('Setup failed:', e.message); return json({ error: { code: 'internal', message: `Selling isn’t set up on the server yet: ${e.message}` } }, 500, cors); }
 
   if (url.pathname === '/stripe-webhook') {
     const raw = await req.text();

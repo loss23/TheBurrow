@@ -264,7 +264,15 @@ async function sell() {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   let me = api.profile || await api.refreshProfile();
   if (q.get('payouts') === 'done') me = { ...me, ...(await call('payoutStatus').catch(() => ({}))) };
-  if (!me) { view.innerHTML = wrap('<section class="block"><div class="empty">couldn’t reach the server. try again in a minute.</div></section>'); return; }
+  if (!me) {
+    view.innerHTML = wrap(`<section class="block"><div class="sechead"><h2>Sell</h2></div>
+      <div class="empty"><p class="salt" style="font-size: 24px; color: var(--ink)">selling isn’t switched on yet</p>
+      <p>The payment server isn’t answering, so payouts and listings can’t load right now.</p>
+      <p class="dim" style="font-size: 16px">${esc(api.profileError || 'No response from the server.')}</p>
+      <button type="button" class="btn" id="retrySell">Try again</button></div></section>`);
+    $('#retrySell').onclick = () => sell();
+    return;
+  }
   view.innerHTML = wrap(`<section class="block">
     <div class="sechead"><div><h2 class="rough">Sell</h2><p>list beats, songs and merch. you keep 95% of every sale.</p></div></div>
     <div class="stack" style="gap: 28px">

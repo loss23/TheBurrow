@@ -21,7 +21,7 @@ const ready = (async () => {
     fb.onAuthStateChanged(fb.auth, async u => {
       current = u ? { uid: u.uid, name: u.displayName || '', email: u.email || '' } : null;
       profile = null;
-      if (u) profile = await call('me').catch(() => null);
+      if (u) profile = await call('me').then(p => { api.profileError = null; return p; }).catch(e => { api.profileError = e.message; return null; });
       emit();
       if (first) { first = false; res(); }
     });
@@ -94,7 +94,12 @@ export const api = {
   get user() { return current; },
   get profile() { return profile; },
   onAuth(cb) { listeners.add(cb); ready.then(() => cb(current, profile)); return () => listeners.delete(cb); },
-  async refreshProfile() { profile = current ? await call('me').catch(() => profile) : null; emit(); return profile; },
+  profileError: null,
+  async refreshProfile() {
+    if (!current) { profile = null; emit(); return null; }
+    try { profile = await call('me'); api.profileError = null; } catch (e) { api.profileError = e.message; }
+    emit(); return profile;
+  },
 
   async signInGoogle() { try { await fb.signInWithPopup(fb.auth, new fb.GoogleAuthProvider()); } catch (e) { throw nice(e); } },
   async signInEmail(email, pass) { try { await fb.signInWithEmailAndPassword(fb.auth, email, pass); } catch (e) { throw nice(e); } },
