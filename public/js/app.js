@@ -154,7 +154,7 @@ async function home(section) {
   $('#beatList').innerHTML = beats.length ? beats.map(l => `
     <div class="beat">
       <button type="button" class="play" data-play="${esc(l.id)}" data-key="${esc(l.previewKey)}" aria-label="Play preview">${ICON.play}</button>
-      <div class="who"><a href="#/item/${esc(l.id)}" class="hd" style="font-size: 22px">${esc(l.title)}</a><div class="dim" style="font-size: 18px">prod. ${esc(l.sellerName)}</div></div>
+      <div class="who titlebox"><a href="#/item/${esc(l.id)}" class="hd" style="font-size: 22px">${esc(l.title)}</a><div class="dim" style="font-size: 18px">prod. ${esc(l.sellerName)}</div><div class="meta-sm">${[l.bpm ? l.bpm + ' BPM' : '', l.musicKey].filter(Boolean).map(esc).join(' · ')}</div></div>
       ${WAVE}
       <div class="meta">${[l.bpm ? l.bpm + ' BPM' : '', l.musicKey].filter(Boolean).map(esc).join(' · ') || '—'}</div>
       <div class="price">${money(l.price)}</div>
@@ -436,7 +436,10 @@ async function route() {
   cleanup?.(); cleanup = null;
   const [path] = location.hash.replace(/^#/, '').split('?');
   const parts = path.split('/').filter(Boolean);
-  document.querySelectorAll('nav.top .links a').forEach(a => a.toggleAttribute('aria-current', a.getAttribute('href') === '#/' + (parts[0] || '')));
+  document.querySelectorAll('nav.top .links a').forEach(a => {
+    const on = a.getAttribute('href') === '#/' + (parts[0] || '');
+    if (on) { a.setAttribute('aria-current', 'page'); a.scrollIntoView({ block: 'nearest', inline: 'center' }); } else a.removeAttribute('aria-current');
+  });
   if (a11yMoved) view.focus({ preventScroll: true });
   a11yMoved = true;
   window.scrollTo(0, 0);
