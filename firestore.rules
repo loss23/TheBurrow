@@ -1,0 +1,43 @@
+rules_version = '2';
+// The Burrow: browsers only READ. Every write (listings, orders, purchases, drops, payouts)
+// goes through the Cloudflare Worker, which uses a service account and bypasses these rules.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+
+    // shop listings: live ones are public; sellers also see their own hidden ones
+    match /listings/{id} {
+      allow read: if resource.data.active == true
+                  || (signedIn() && resource.data.sellerId == request.auth.uid);
+      allow write: if false;
+    }
+    // where the full download files are kept: server only
+    match /listingsPrivate/{id} { allow read, write: if false; }
+
+    // upcoming drops on the Drops page
+    match /drops/{id} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // a person's own profile (payout status, name)
+    match /users/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    // orders: the buyer and the seller can read them
+    match /orders/{id} {
+      allow read: if signedIn() && (resource.data.buyerId == request.auth.uid || resource.data.sellerId == request.auth.uid);
+      allow write: if false;
+    }
+
+    // what someone owns (unlocks downloads)
+    match /purchases/{id} {
+      allow read: if signedIn() && resource.data.uid == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /{document=**} { allow read, write: if false; }
+  }
+}
