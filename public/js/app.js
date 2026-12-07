@@ -1,7 +1,6 @@
 // The Burrow web app: router, shop, cart, library, seller desk and drops.
 import { api, call, upload, shrinkImage, mediaUrl, configured } from './api.js';
 import { money, DIGITAL } from './logic.js';
-import { renderDrops } from './drops.js';
 import { nightdriveUrl } from '../firebase-config.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -389,6 +388,28 @@ async function dropAdmin() {
   }); };
 }
 
+// ---------- texture tiles: drawn once, used as repeating backgrounds ----------
+(function textures() {
+  const tile = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); return `url(${c.toDataURL('image/png')})`; };
+  const noise = tile(160, 160, (x, w, h) => {
+    const img = x.createImageData(w, h);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const v = Math.random();
+      img.data[i] = 205; img.data[i + 1] = 26; img.data[i + 2] = 26; img.data[i + 3] = v > 0.55 ? (v - 0.55) * 300 : 0;
+    }
+    x.putImageData(img, 0, 0);
+  });
+  const streaks = tile(256, 512, (x, w, h) => {
+    for (let i = 0; i < 70; i++) {
+      x.strokeStyle = `rgba(235, 225, 215, ${0.015 + Math.random() * 0.06})`; x.lineWidth = Math.random() < 0.8 ? 1 : 2;
+      const sx = Math.random() * w, y0 = Math.random() * h, len = 40 + Math.random() * 300;
+      x.beginPath(); x.moveTo(sx, y0); x.lineTo(sx + (Math.random() - 0.5) * 4, y0 + len); x.stroke();
+    }
+  });
+  document.documentElement.style.setProperty('--noise', noise);
+  document.documentElement.style.setProperty('--streaks', streaks);
+})();
+
 // ---------- motion: scroll reveal + drifting ash ----------
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 const revealer = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(e => {
@@ -403,7 +424,12 @@ function reveal() {
     revealer.observe(el);
   });
 }
-new MutationObserver(() => reveal()).observe(view, { childList: true, subtree: true });
+let revealQueued = false;
+new MutationObserver(() => {
+  if (revealQueued || document.body.classList.contains('on-drops')) return;
+  revealQueued = true;
+  requestAnimationFrame(() => { revealQueued = false; reveal(); });
+}).observe(view, { childList: true, subtree: true });
 
 (function ash() {
   const c = $('#ash');
@@ -413,6 +439,8 @@ new MutationObserver(() => reveal()).observe(view, { childList: true, subtree: t
   let w, h;
   const size = () => { w = innerWidth; h = innerHeight; c.width = w * dpr; c.height = h * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); };
   size(); addEventListener('resize', size);
+  const sprite = (r, g, b) => { const s = document.createElement('canvas'); s.width = s.height = 24; const x = s.getContext('2d'); const gr = x.createRadialGradient(12, 12, 0, 12, 12, 12); gr.addColorStop(0, `rgba(${r},${g},${b},1)`); gr.addColorStop(0.3, `rgba(${r},${g},${b},0.6)`); gr.addColorStop(1, `rgba(${r},${g},${b},0)`); x.fillStyle = gr; x.fillRect(0, 0, 24, 24); return s; };
+  const EMBER = sprite(255, 80, 50), ASH = sprite(190, 180, 170);
   const bits = Array.from({ length: 55 }, () => ({ x: Math.random(), y: Math.random(), vy: 0.0004 + Math.random() * 0.0009, sw: Math.random() * 6.28, r: 0.8 + Math.random() * 2, ember: Math.random() < 0.3 }));
   let last = performance.now();
   const tick = t => {
@@ -422,13 +450,19 @@ new MutationObserver(() => reveal()).observe(view, { childList: true, subtree: t
       b.y += b.vy * dt; b.sw += 0.02 * dt;
       if (b.y > 1.02) { b.y = -0.02; b.x = Math.random(); }
       const x = (b.x + Math.sin(b.sw) * 0.01) * w, y = b.y * h;
-      if (b.ember) { ctx.fillStyle = `rgba(255, ${90 + (Math.sin(b.sw * 3) * 40 | 0)}, 60, ${0.5 + 0.4 * Math.sin(b.sw * 2)})`; ctx.shadowColor = '#ff3b2f'; ctx.shadowBlur = 6; }
-      else { ctx.fillStyle = 'rgba(190, 180, 170, 0.35)'; ctx.shadowBlur = 0; }
-      ctx.beginPath(); ctx.arc(x, y, b.r, 0, 6.29); ctx.fill();
+      const s = b.r * (b.ember ? 6 : 3);
+      ctx.globalAlpha = b.ember ? 0.5 + 0.4 * Math.sin(b.sw * 2) : 0.35;
+      ctx.drawImage(b.ember ? EMBER : ASH, x - s / 2, y - s / 2, s, s);
     }
-    requestAnimationFrame(tick);
+    ctx.globalAlpha = 1;
+    running = !document.body.classList.contains('on-drops') && !document.hidden;
+    if (running) requestAnimationFrame(tick); else ctx.clearRect(0, 0, w, h);
   };
-  requestAnimationFrame(tick);
+  let running = false;
+  const start = () => { if (!running && !document.body.classList.contains('on-drops') && !document.hidden) { running = true; last = performance.now(); requestAnimationFrame(tick); } };
+  document.addEventListener('visibilitychange', start);
+  addEventListener('hashchange', () => setTimeout(start, 0));
+  start();
 })();
 
 // ---------- router ----------
@@ -446,7 +480,15 @@ async function route() {
   document.body.classList.toggle('on-drops', parts[0] === 'drops');
   await api.ready;
   switch (parts[0]) {
-    case 'drops': cleanup = renderDrops(view, api); document.title = 'Upcoming drops — The Burrow'; return;
+    case 'drops': {
+      if (!document.querySelector('link[href="drops.css"]')) {
+        const l = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'drops.css' });
+        await new Promise(r => { l.onload = l.onerror = r; document.head.append(l); });
+      }
+      const { renderDrops } = await import('./drops.js');
+      if (!location.hash.startsWith('#/drops')) return;
+      cleanup = renderDrops(view, api); document.title = 'Upcoming drops — The Burrow'; return;
+    }
     case 'item': await item(parts[1]); break;
     case 'cart': cartView(); break;
     case 'library': await library(); break;

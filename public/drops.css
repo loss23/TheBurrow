@@ -6,14 +6,16 @@
 
 /* ---------- surface: sky, moon, clouds, bats, graveyard ---------- */
 .sky { top: 0; left: 0; right: 0; height: 300px; z-index: 0; background: radial-gradient(ellipse at 72% 30%, rgba(224, 36, 47, 0.22), transparent 45%), linear-gradient(#05030a, #1a0a10 70%, #2a0f12); }
-.moon { top: 40px; right: 18%; width: 110px; height: 110px; border-radius: 50%; z-index: 1; background: radial-gradient(circle at 38% 38%, #ffe3d8, #e8a89a 55%, #b0525a); box-shadow: 0 0 60px 18px rgba(255, 120, 120, 0.35); animation: moonpulse 6s ease-in-out infinite; }
+.moon { top: 40px; right: 18%; width: 110px; height: 110px; border-radius: 50%; z-index: 1; background: radial-gradient(circle at 38% 38%, #ffe3d8, #e8a89a 55%, #b0525a); box-shadow: 0 0 60px 18px rgba(255, 120, 120, 0.35); animation: moonpulse 6s ease-in-out infinite; will-change: transform; }
+.moonglow { top: -30px; right: calc(18% - 70px); width: 250px; height: 250px; border-radius: 50%; z-index: 1; background: radial-gradient(closest-side, rgba(255, 90, 100, 0.4), transparent); will-change: opacity; animation: moonglow 6s ease-in-out infinite; }
+@keyframes moonglow { 50% { opacity: 0.35; } }
 .moon::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 70% 60%, rgba(120, 40, 50, 0.35) 0 12%, transparent 13%), radial-gradient(circle at 35% 70%, rgba(120, 40, 50, 0.3) 0 8%, transparent 9%); }
-@keyframes moonpulse { 50% { box-shadow: 0 0 90px 30px rgba(255, 90, 100, 0.45); transform: scale(1.02); } }
-.cloud { left: 0; height: 40px; border-radius: 40px; background: rgba(40, 20, 28, 0.85); filter: blur(6px); z-index: 2; animation: cloud linear infinite; }
+@keyframes moonpulse { 50% { transform: scale(1.03); } }
+.cloud { will-change: transform; left: 0; height: 40px; border-radius: 40px; background: rgba(40, 20, 28, 0.85); filter: blur(6px); z-index: 2; animation: cloud linear infinite; }
 .cloud::before, .cloud::after { content: ''; position: absolute; border-radius: 50%; background: inherit; }
 .cloud::before { width: 50%; height: 140%; left: 15%; top: -60%; } .cloud::after { width: 35%; height: 110%; left: 52%; top: -40%; }
 @keyframes cloud { from { transform: translateX(-30vw); } to { transform: translateX(130vw); } }
-.bat { left: 0; z-index: 3; animation: batfly linear infinite; }
+.bat { will-change: transform; left: 0; z-index: 3; animation: batfly linear infinite; }
 .bat svg { display: block; animation: flap 0.22s ease-in-out infinite alternate; }
 @keyframes batfly { 0% { transform: translate(-10vw, 0); } 25% { transform: translate(25vw, -30px); } 50% { transform: translate(55vw, 20px); } 75% { transform: translate(85vw, -20px); } 100% { transform: translate(115vw, 10px); } }
 @keyframes flap { to { transform: scaleY(0.35); } }
@@ -21,11 +23,11 @@
 .graveyard .stone { transform-box: fill-box; transform-origin: bottom center; animation: creak 5s ease-in-out infinite alternate; }
 .graveyard .stone:nth-of-type(2n) { animation-duration: 7s; animation-delay: -2s; }
 @keyframes creak { from { transform: rotate(-1.5deg); } to { transform: rotate(1.5deg); } }
-.grass path { transform-box: fill-box; transform-origin: bottom center; animation: grass 2.6s ease-in-out infinite alternate; }
-.grass path:nth-child(3n) { animation-duration: 3.4s; } .grass path:nth-child(3n+1) { animation-delay: -1.2s; }
-@keyframes grass { from { transform: skewX(-12deg); } to { transform: skewX(12deg); } }
+.graveyard.grass { transform-origin: 50% 88%; will-change: transform; animation: grass 2.6s ease-in-out infinite alternate; z-index: 5; }
+.graveyard.grass.b { animation-duration: 3.3s; animation-delay: -1.2s; }
+@keyframes grass { from { transform: skewX(-6deg); } to { transform: skewX(6deg); } }
 .tree { transform-box: fill-box; transform-origin: bottom center; animation: creak 6s ease-in-out infinite alternate; }
-.fogsurf { top: 230px; width: 60%; height: 90px; border-radius: 50%; background: rgba(200, 170, 175, 0.16); filter: blur(24px); z-index: 5; }
+.fogsurf { top: 210px; width: 70%; height: 130px; border-radius: 50%; background: radial-gradient(closest-side, rgba(200, 170, 175, 0.2), transparent); z-index: 5; will-change: transform; }
 .fogsurf.a { left: -10%; animation: drift 22s ease-in-out infinite alternate; }
 .fogsurf.b { right: -15%; animation: drift 30s ease-in-out infinite alternate-reverse; }
 @keyframes drift { to { transform: translateX(40%); } }
@@ -37,15 +39,23 @@
     repeating-linear-gradient(176deg, transparent 0 70px, rgba(0, 0, 0, 0.18) 70px 74px, transparent 74px 150px),
     linear-gradient(#3a1f14, #2a150e 25%, #1d0e0a 55%, #120807); }
 .strata { top: 300px; left: 0; width: 100%; height: calc(100% - 300px); z-index: 1; }
-.strata .rock, .bones g { transform-box: fill-box; transform-origin: center; animation: settle 9s ease-in-out infinite alternate; }
-@keyframes settle { to { transform: translateY(3px) rotate(3deg); } }
+.strata { }
+@keyframes settle { to { transform: translateY(3px); } }
 .tunnels { top: 0; left: 0; width: 100%; height: 100%; z-index: 2; }
-.tunnels .glowpath { animation: tunnelglow 4s ease-in-out infinite alternate; }
-@keyframes tunnelglow { to { stroke-opacity: 0.3; } }
+.tunnelglow { will-change: opacity; animation: tunnelglow 4s ease-in-out infinite alternate; }
+@keyframes tunnelglow { to { opacity: 0.25; } }
+/* rabbits, eyes and the worm live on their own layer, scaled like the tunnels by js/drops.js */
+.actors { top: 0; left: 50%; width: 1440px; height: 1320px; transform-origin: top center; z-index: 4; }
+.actors .runner { position: absolute; top: 0; left: 0; offset-rotate: auto; will-change: offset-distance; animation: run 11s linear infinite; }
+.actors .runner svg { display: block; overflow: visible; animation: hop 0.32s ease-in-out infinite alternate; }
+.actors .eyes { position: absolute; }
+.actors .worm { position: absolute; top: 0; left: 0; offset-rotate: auto; animation: crawlpath 24s linear infinite alternate; }
+.actors .worm svg { display: block; animation: wiggle 0.6s ease-in-out infinite alternate; }
+@keyframes crawlpath { from { offset-distance: 0%; } to { offset-distance: 100%; } }
 .roots { top: 296px; left: 0; width: 100%; height: 380px; z-index: 3; }
-.roots path { transform-box: fill-box; transform-origin: top center; animation: rootsway 5s ease-in-out infinite alternate; }
-.roots path:nth-child(2n) { animation-duration: 7s; animation-delay: -3s; } .roots path:nth-child(3n) { animation-duration: 6s; animation-delay: -1s; }
-@keyframes rootsway { from { transform: rotate(-4deg); } to { transform: rotate(4deg); } }
+.roots { transform-origin: top center; will-change: transform; animation: rootsway 5s ease-in-out infinite alternate; }
+.roots.b { animation-duration: 7s; animation-delay: -3s; }
+@keyframes rootsway { from { transform: skewX(-4deg); } to { transform: skewX(4deg); } }
 
 /* eyes peeking out of side tunnels */
 .eyes { z-index: 4; display: flex; gap: 10px; animation: blinkeyes 5s infinite; }
@@ -70,9 +80,8 @@
   border-radius: 46% 54% 40% 60% / 30% 34% 66% 70%;
   background: radial-gradient(ellipse at 50% 22%, rgba(255, 170, 90, 0.20), transparent 50%), radial-gradient(ellipse at 50% 50%, #1b0c08, #0d0504 75%);
   box-shadow: inset 0 0 80px 30px rgba(0, 0, 0, 0.85), 0 0 0 10px rgba(30, 14, 9, 0.7);
-  animation: breathe 9s ease-in-out infinite; }
-@keyframes breathe { 50% { border-radius: 50% 50% 44% 56% / 34% 30% 70% 66%; } }
-.chamber.shake { animation: breathe 9s ease-in-out infinite, quake 0.5s linear; }
+  will-change: transform; }
+.chamber.shake { animation: quake 0.5s linear; }
 @keyframes quake { 20% { transform: translate(-4px, 2px); } 40% { transform: translate(4px, -1px); } 60% { transform: translate(-3px, 1px); } 80% { transform: translate(2px, 0); } }
 
 /* hanging lantern + its light */
@@ -86,7 +95,7 @@
 @keyframes swinglight { from { transform: translateX(-20px); } to { transform: translateX(20px); } }
 
 /* the COMING SOON sign hanging from roots */
-.sign { position: absolute; top: -40px; left: 50%; width: min(620px, 84vw); margin-left: calc(min(620px, 84vw) / -2); transform-origin: top center; animation: signswing 4.2s ease-in-out infinite alternate; z-index: 4; }
+.sign { will-change: transform; position: absolute; top: -40px; left: 50%; width: min(620px, 84vw); margin-left: calc(min(620px, 84vw) / -2); transform-origin: top center; animation: signswing 4.2s ease-in-out infinite alternate; z-index: 4; }
 @keyframes signswing { from { transform: rotate(-2.4deg); } to { transform: rotate(2.4deg); } }
 .sign .ropes { display: block; width: 100%; height: 70px; }
 .sign .plank { position: relative; padding: 20px 26px 26px; background: repeating-linear-gradient(0deg, #4a2c1a 0 6px, #43271a 6px 7px, #52311d 7px 22px), #4a2c1a; border: 4px solid #2a170e; border-radius: 6px 14px 8px 12px; box-shadow: 0 16px 30px rgba(0, 0, 0, 0.7), inset 0 0 30px rgba(0, 0, 0, 0.55); text-align: center; }
@@ -102,7 +111,7 @@
 
 /* the drops: paper tags nailed into the dirt */
 .tags { position: relative; z-index: 2; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 34px 28px; margin-top: 150px; }
-.tagcard { position: relative; padding: 26px 20px 18px; color: #1d0f0a; transform-origin: top center; border-radius: 3px 10px 4px 14px;
+.tagcard { will-change: transform; position: relative; padding: 26px 20px 18px; color: #1d0f0a; transform-origin: top center; border-radius: 3px 10px 4px 14px;
   background: radial-gradient(circle at 80% 85%, rgba(90, 50, 30, 0.35), transparent 35%), radial-gradient(circle at 15% 20%, rgba(90, 50, 30, 0.22), transparent 30%), #d9c8ac;
   box-shadow: 6px 10px 20px rgba(0, 0, 0, 0.65); clip-path: polygon(0 3%, 6% 0, 52% 2%, 100% 0, 98% 48%, 100% 100%, 44% 97%, 3% 100%, 1% 60%); animation: dangle 3.4s ease-in-out infinite alternate; }
 .tagcard:nth-child(2n) { animation-duration: 4.1s; animation-delay: -1.3s; } .tagcard:nth-child(3n) { animation-duration: 3s; animation-delay: -2.2s; }
@@ -123,6 +132,7 @@
   .burrow { min-height: 1500px; }
   .chamber { margin-top: 420px; padding: 130px 18px 50px; border-radius: 30px 40px 26px 44px; }
   .moon { width: 70px; height: 70px; right: 10%; }
+  .moonglow { width: 190px; height: 190px; right: calc(10% - 60px); top: -20px; }
   .lantern { left: 2%; }
   .tags { margin-top: 130px; }
   .hide-sm { display: none; }

@@ -84,6 +84,7 @@ export async function shrinkImage(file, max = 1400) {
   return blob && blob.size < file.size ? new File([blob], 'image.jpg', { type: 'image/jpeg' }) : file;
 }
 
+let shopCache = null;
 const rows = snap => snap.docs.map(d => ({ id: d.id, ...d.data() }));
 const ms = t => t?.toMillis ? t.toMillis() : Number(t) || 0;
 const newest = (a, b) => ms(b.createdAt || b.at) - ms(a.createdAt || a.at);
@@ -107,12 +108,22 @@ export const api = {
   signOut: () => fb?.signOut(fb.auth),
 
   // public shop
-  async listings() {
+  // the shop list is kept for a minute, so moving between sections and filters doesn't re-read it
+  async listings({ fresh = false } = {}) {
     if (!fb) return [];
-    try { return rows(await fb.getDocs(fb.query(fb.collection(fb.db, 'listings'), fb.where('active', '==', true), fb.limit(300)))).sort(newest); }
-    catch (e) { throw nice(e); }
+    if (!fresh && shopCache && Date.now() - shopCache.at < 60e3) return shopCache.rows;
+    try {
+      const list = rows(await fb.getDocs(fb.query(fb.collection(fb.db, 'listings'), fb.where('active', '==', true), fb.limit(300)))).sort(newest);
+      shopCache = { at: Date.now(), rows: list };
+      return list;
+    } catch (e) { throw nice(e); }
   },
   async listing(id) {
+    const hit = shopCache?.rows.find(l => l.id === id);
+    if (hit && Date.now() - shopCache.at < 60e3) return hit;
+    return api._listingFetch(id);
+  },
+  async _listingFetch(id) {
     if (!fb) return null;
     try { const s = await fb.getDoc(fb.doc(fb.db, 'listings', id)); return s.exists() ? { id: s.id, ...s.data() } : null; }
     catch (e) { if (e.code === 'permission-denied') return null; throw nice(e); }

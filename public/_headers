@@ -1,0 +1,10 @@
+# Cloudflare static-asset caching. Files aren't fingerprinted, so browsers keep them briefly and
+# re-check after; Cloudflare answers re-checks with 304 when nothing changed.
+/*.js
+  Cache-Control: public, max-age=300, stale-while-revalidate=86400
+/*.css
+  Cache-Control: public, max-age=300, stale-while-revalidate=86400
+/icons/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+/art/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800

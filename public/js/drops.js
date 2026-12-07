@@ -8,22 +8,29 @@ import { countdown } from './logic.js';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const TYPE = { merch: 'MERCH', beat: 'BEAT', song: 'SONG', other: 'DROP' };
 const when = at => new Date(at).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const PATHS = {
+  tm: 'M860 300 C 900 360, 980 380, 960 430 S 780 450, 760 500',
+  tl: 'M-40 560 C 120 520, 200 600, 300 560 S 420 540, 470 620',
+  tr: 'M1480 820 C 1360 860, 1300 780, 1200 820 S 1060 900, 1010 860',
+  low: 'M-40 1120 C 200 1090, 300 1170, 520 1120',
+};
+const TUNNELS = Object.values(PATHS);
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // a rabbit silhouette, used running through the tunnels
 const RABBIT = `<g fill="#0a0403" stroke="#e0242f" stroke-opacity="0.55" stroke-width="1.2">
   <path d="M-20 4 C -22 -8, -8 -14, 6 -10 C 14 -16, 22 -12, 22 -4 C 26 -2, 26 6, 20 8 L -16 10 C -22 10, -22 6, -20 4 Z"></path>
   <path d="M12 -12 C 10 -28, 16 -32, 18 -16 M16 -12 C 18 -30, 26 -30, 21 -14"></path>
-  <circle cx="17" cy="-4" r="1.6" fill="#ff3b47" stroke="none"></circle><circle cx="-21" cy="2" r="4" fill="#d9c8ac" stroke="none"></circle>
-  <animateTransform attributeName="transform" type="translate" values="0 0;0 -7;0 0" dur="0.32s" repeatCount="indefinite"></animateTransform></g>`;
+  <circle cx="17" cy="-4" r="1.6" fill="#ff3b47" stroke="none"></circle><circle cx="-21" cy="2" r="4" fill="#d9c8ac" stroke="none"></circle></g>`;
 
 function surface() {
-  const tufts = Array.from({ length: 64 }, (_, i) => {
+  const tufts = odd => Array.from({ length: 64 }, (_, i) => i).filter(i => i % 2 === odd).map(i => {
     const x = i * 23 + (i % 3) * 5, h = 8 + (i * 7) % 12;
-    return `<path d="M${x} 150 l -3 -${h} M${x + 4} 150 l 2 -${h + 4} M${x + 8} 150 l 4 -${h - 2}"></path>`;
-  }).join('');
+    return `M${x} 150 l -3 -${h} M${x + 4} 150 l 2 -${h + 4} M${x + 8} 150 l 4 -${h - 2}`;
+  }).join(' ').replace(/^/, '<path d="').replace(/$/, '"></path>');
   return `
   <div class="layer sky"></div>
+  <div class="layer moonglow"></div>
   <div class="layer moon"></div>
   <div class="layer cloud" style="top: 70px; width: 220px; animation-duration: 48s; animation-delay: -10s"></div>
   <div class="layer cloud" style="top: 120px; width: 160px; animation-duration: 62s; animation-delay: -40s; opacity: 0.8"></div>
@@ -42,8 +49,9 @@ function surface() {
     <g class="stone hide-sm"><path d="M1290 150 V 96 h -12 v -10 h 12 v -12 h 10 v 12 h 12 v 10 h -12 V 150 Z" fill="#241d20" stroke="#140c0c" stroke-width="3" transform="rotate(-8 1295 150)"></path></g>
     <ellipse cx="860" cy="152" rx="46" ry="11" fill="#050202"></ellipse>
     <path d="M812 150 c 10 -8, 30 -10, 48 -10 s 38 2, 48 10" stroke="#3a1f14" stroke-width="4" fill="none"></path>
-    <g class="grass" stroke="#1f1a12" stroke-width="2" stroke-linecap="round" fill="none">${tufts}</g>
   </svg>
+  <svg class="layer graveyard grass a" aria-hidden="true" viewBox="0 0 1440 170" preserveAspectRatio="xMidYMax slice"><g stroke="#1f1a12" stroke-width="2" stroke-linecap="round" fill="none">${tufts(0)}</g></svg>
+  <svg class="layer graveyard grass b" aria-hidden="true" viewBox="0 0 1440 170" preserveAspectRatio="xMidYMax slice"><g stroke="#2a2216" stroke-width="2" stroke-linecap="round" fill="none">${tufts(1)}</g></svg>
   <div class="layer fogsurf a"></div><div class="layer fogsurf b"></div>`;
 }
 
@@ -62,10 +70,6 @@ function underground() {
       <g><path d="M1100 520 l 50 -22"></path><circle cx="1096" cy="524" r="5"></circle><circle cx="1154" cy="494" r="5"></circle></g>
       <g transform="translate(1250 360)"><path d="M0 0 C -2 -20, 30 -20, 28 0 C 28 10, 22 14, 14 14 C 6 14, 0 10, 0 0 Z M6 -16 c -2 -16, 4 -20, 6 -4 M20 -16 c 2 -16, 8 -14, 4 -2" stroke-width="3"></path><path d="M7 -2 l 4 4 M11 -2 l -4 4 M17 -2 l 4 4 M21 -2 l -4 4" stroke="#e0242f" stroke-width="2"></path></g>
     </g>
-    <path id="wormPath" d="M80 780 C 240 760, 360 810, 520 790" fill="none"></path>
-    <g><path d="M-16 0 C -10 -6, -4 6, 2 0 S 12 -6, 18 0" stroke="#c4566a" stroke-width="6" stroke-linecap="round" fill="none">
-      <animate attributeName="d" dur="0.7s" repeatCount="indefinite" values="M-16 0 C -10 -6, -4 6, 2 0 S 12 -6, 18 0;M-14 0 C -8 6, -2 -6, 4 0 S 12 6, 16 0;M-16 0 C -10 -6, -4 6, 2 0 S 12 -6, 18 0"></animate></path>
-      <animateMotion dur="24s" repeatCount="indefinite" rotate="auto" keyPoints="0;1;0" keyTimes="0;0.5;1" calcMode="linear"><mpath href="#wormPath"></mpath></animateMotion></g>
   </svg>
   <svg class="layer tunnels" aria-hidden="true" viewBox="0 0 1440 1320" preserveAspectRatio="xMidYMin slice">
     <g fill="none" stroke-linecap="round" stroke-linejoin="round">
@@ -73,28 +77,29 @@ function underground() {
       <path id="tLeft" d="M-40 560 C 120 520, 200 600, 300 560 S 420 540, 470 620" stroke="#070302" stroke-width="50"></path>
       <path id="tRight" d="M1480 820 C 1360 860, 1300 780, 1200 820 S 1060 900, 1010 860" stroke="#070302" stroke-width="50"></path>
       <path id="tLow" d="M-40 1120 C 200 1090, 300 1170, 520 1120" stroke="#070302" stroke-width="44"></path>
-      <g class="glowpath" stroke="#e0242f" stroke-opacity="0.08" stroke-width="66"><use href="#tMain"></use><use href="#tLeft"></use><use href="#tRight"></use><use href="#tLow"></use></g>
+
     </g>
-    <g>${RABBIT}<animateMotion dur="11s" repeatCount="indefinite" rotate="auto"><mpath href="#tLeft"></mpath></animateMotion>
-      <animate attributeName="opacity" dur="11s" repeatCount="indefinite" values="0;1;1;0" keyTimes="0;0.05;0.92;1"></animate></g>
-    <g>${RABBIT}<animateMotion dur="9s" begin="-4s" repeatCount="indefinite" rotate="auto"><mpath href="#tMain"></mpath></animateMotion>
-      <animate attributeName="opacity" dur="9s" begin="-4s" repeatCount="indefinite" values="0;1;1;0" keyTimes="0;0.06;0.9;1"></animate></g>
-    <g>${RABBIT}<animateMotion dur="15s" begin="-6s" repeatCount="indefinite" rotate="auto"><mpath href="#tRight"></mpath></animateMotion>
-      <animate attributeName="opacity" dur="15s" begin="-6s" repeatCount="indefinite" values="0;1;1;0" keyTimes="0;0.05;0.93;1"></animate></g>
-    ${[[40, 1116, 0], [1404, 824, 1.7], [60, 560, 3.1]].map(([x, y, d]) => `<g fill="#ff3b47" style="filter: drop-shadow(0 0 6px #ff2a35)">
-      <ellipse cx="${x - 9}" cy="${y}" rx="6" ry="4"><animate attributeName="ry" values="4;4;0.4;4;4" keyTimes="0;0.45;0.5;0.55;1" dur="4.5s" begin="${d}s" repeatCount="indefinite"></animate></ellipse>
-      <ellipse cx="${x + 9}" cy="${y}" rx="6" ry="4"><animate attributeName="ry" values="4;4;0.4;4;4" keyTimes="0;0.45;0.5;0.55;1" dur="4.5s" begin="${d}s" repeatCount="indefinite"></animate></ellipse>
-      <animateTransform attributeName="transform" type="translate" values="0 0;6 0;0 0;-5 1;0 0" dur="7s" begin="${d}s" repeatCount="indefinite"></animateTransform></g>`).join('')}
   </svg>
-  <svg class="layer roots" aria-hidden="true" viewBox="0 0 1440 380" preserveAspectRatio="xMidYMin slice">
+  <svg class="layer tunnels tunnelglow" aria-hidden="true" viewBox="0 0 1440 1320" preserveAspectRatio="xMidYMin slice"><g fill="none" stroke="#e0242f" stroke-opacity="0.1" stroke-width="66" stroke-linecap="round">
+    ${TUNNELS.map(d => `<path d="${d}"></path>`).join('')}</g></svg>
+  <div class="layer actors" aria-hidden="true">
+    ${[['tl', 11, 0], ['tm', 9, -4], ['tr', 15, -6]].map(([t, dur, delay]) => `<div class="runner" style="offset-path: path('${PATHS[t]}'); animation-duration: ${dur}s; animation-delay: ${delay}s"><svg viewBox="-26 -34 54 48" width="54" height="48">${RABBIT}</svg></div>`).join('')}
+    ${[[40, 1116, 0], [1404, 824, 1.7], [60, 560, 3.1]].map(([x, y, d]) => `<div class="eyes" style="left: ${x - 17}px; top: ${y - 4}px; animation-delay: ${d}s"><i></i><i></i></div>`).join('')}
+    <div class="worm" style="offset-path: path('M80 1080 C 240 1060, 360 1110, 520 1090')"><svg viewBox="-18 -8 38 16" width="38" height="16"><path d="M-16 0 C -10 -6, -4 6, 2 0 S 12 -6, 18 0" stroke="#c4566a" stroke-width="6" stroke-linecap="round" fill="none"></path></svg></div>
+  </div>
+  <svg class="layer roots a" aria-hidden="true" viewBox="0 0 1440 380" preserveAspectRatio="xMidYMin slice">
     <g fill="none" stroke="#4a2a1a" stroke-linecap="round">
       <path d="M90 0 C 96 60, 70 110, 84 180 M84 120 c -20 20, -26 40, -40 50" stroke-width="6"></path>
-      <path d="M250 0 C 240 50, 270 90, 256 150" stroke-width="4"></path>
       <path d="M420 0 C 430 80, 400 140, 420 240 M418 170 c 18 14, 22 30, 34 36" stroke-width="7"></path>
-      <path d="M600 0 C 590 60, 620 120, 604 210" stroke-width="5"></path>
       <path d="M1000 0 C 1010 70, 980 150, 996 260 M996 180 c -16 12, -20 28, -34 34" stroke-width="7"></path>
-      <path d="M1160 0 C 1150 60, 1180 100, 1166 170" stroke-width="4"></path>
       <path d="M1330 0 C 1340 90, 1310 150, 1326 230" stroke-width="6"></path>
+    </g>
+  </svg>
+  <svg class="layer roots b" aria-hidden="true" viewBox="0 0 1440 380" preserveAspectRatio="xMidYMin slice">
+    <g fill="none" stroke="#4a2a1a" stroke-linecap="round">
+      <path d="M250 0 C 240 50, 270 90, 256 150" stroke-width="4"></path>
+      <path d="M600 0 C 590 60, 620 120, 604 210" stroke-width="5"></path>
+      <path d="M1160 0 C 1150 60, 1180 100, 1166 170" stroke-width="4"></path>
     </g>
   </svg>
   ${[[17, 0], [43, 1.3], [71, 2.2], [88, 0.7]].map(([x, d]) => `<span class="layer drip" style="left: ${x}%; top: 304px; --fall: 210px; animation-delay: ${d}s"></span>`).join('')}`;
@@ -133,6 +138,8 @@ function startFx(canvas, root, chamberEl) {
   size();
   const ro = new ResizeObserver(size); ro.observe(root);
   for (let i = 0; i < 140; i++) rain.push({ x: Math.random() * 1.2, y: Math.random() * SURFACE, v: 6 + Math.random() * 5, l: 8 + Math.random() * 12 });
+  const glow = document.createElement('canvas'); glow.width = glow.height = 32;
+  { const g = glow.getContext('2d'), gr = g.createRadialGradient(16, 16, 0, 16, 16, 16); gr.addColorStop(0, 'rgba(255,200,140,1)'); gr.addColorStop(0.25, 'rgba(255,150,80,0.8)'); gr.addColorStop(1, 'rgba(255,120,60,0)'); g.fillStyle = gr; g.fillRect(0, 0, 32, 32); }
   for (let i = 0; i < 46; i++) spores.push({ x: Math.random(), y: SURFACE + Math.random() * 1000, a: Math.random() * 6.28, s: 0.2 + Math.random() * 0.5, r: 1 + Math.random() * 2.2, p: Math.random() * 6.28 });
   const crumble = n => { for (let i = 0; i < n; i++) crumbs.push({ x: Math.random() * w, y: SURFACE + 4 + Math.random() * 12, vx: (Math.random() - 0.5) * 0.6, vy: Math.random() * 1.5, r: 1 + Math.random() * 2.5 }); };
   let nextCrumb = 0, nextQuake = performance.now() + 7000, last = performance.now();
@@ -149,10 +156,11 @@ function startFx(canvas, root, chamberEl) {
     for (const s of spores) {
       s.a += 0.01 * dt; s.y -= s.s * 0.4 * dt; s.x += Math.sin(s.a) * 0.0004 * dt; s.p += 0.05 * dt;
       if (s.y < SURFACE + 10) { s.y = h - 10; s.x = Math.random(); }
-      ctx.fillStyle = `rgba(255, 150, 80, ${0.35 + 0.35 * Math.sin(s.p)})`; ctx.shadowColor = 'rgba(255, 120, 60, 0.9)'; ctx.shadowBlur = 8;
-      ctx.beginPath(); ctx.arc(s.x * w, s.y, s.r, 0, 6.29); ctx.fill();
+      const z = s.r * 7;
+      ctx.globalAlpha = 0.35 + 0.35 * Math.sin(s.p);
+      ctx.drawImage(glow, s.x * w - z / 2, s.y - z / 2, z, z);
     }
-    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 1;
     if (t > nextCrumb) { crumble(1 + (Math.random() * 3 | 0)); nextCrumb = t + 120 + Math.random() * 300; }
     if (t > nextQuake) { // something big is digging nearby
       chamberEl.classList.remove('shake'); void chamberEl.offsetWidth; chamberEl.classList.add('shake');
@@ -166,10 +174,13 @@ function startFx(canvas, root, chamberEl) {
       if (c.y > h) { crumbs.splice(i, 1); continue; }
       ctx.fillRect(c.x, c.y, c.r, c.r);
     }
-    raf = requestAnimationFrame(tick);
+    raf = visible ? requestAnimationFrame(tick) : 0;
   };
+  let visible = true;
+  const io = new IntersectionObserver(([e]) => { visible = e.isIntersecting; if (visible && !raf) { last = performance.now(); raf = requestAnimationFrame(tick); } });
+  io.observe(root);
   raf = requestAnimationFrame(tick);
-  return () => { cancelAnimationFrame(raf); ro.disconnect(); };
+  return () => { cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); };
 }
 
 export function renderDrops(view, api) {
@@ -177,6 +188,10 @@ export function renderDrops(view, api) {
   const root = view.querySelector('.burrow');
   const list = view.querySelector('#dropsList');
   const stops = [];
+  const actors = root.querySelector('.actors');
+  const fit = () => { const k = Math.max(root.clientWidth / 1440, root.clientHeight / 1320); actors.style.transform = `translateX(-50%) scale(${k})`; };
+  fit();
+  const ro = new ResizeObserver(fit); ro.observe(root); stops.push(() => ro.disconnect());
   if (!reduced()) stops.push(startFx(root.querySelector('canvas.fx'), root, root.querySelector('#chamber')));
   let drops = null, shown = '';
   const cdHtml = cd => cd ? cd.split(' ').map(p => `<span>${esc(p)}</span>`).join('') : '<span>OUT NOW</span>';
