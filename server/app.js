@@ -20,6 +20,8 @@ const ACTIONS = {
   payoutStatus: (h, u) => h.payoutStatus(u),
   saveListing: (h, u, d) => h.saveListing(u, d),
   saveDrop: (h, u, d) => h.saveDrop(u, d),
+  connectShopify: (h, u, d) => h.connectShopify(u, d),
+  disconnectShopify: (h, u, d) => h.disconnectShopify(u, d),
   deleteDrop: (h, u, d) => h.deleteDrop(u, d),
   deleteListing: (h, u, d) => h.deleteListing(u, d),
   checkout: (h, u, d) => h.checkout(u, d),
@@ -55,7 +57,7 @@ export function setup(env, deps = {}) {
   const db = makeFirestore({ projectId: env.FIREBASE_PROJECT_ID, getToken, fetch: f });
   const stripe = makeStripe(env.STRIPE_SECRET_KEY, { fetch: f, apiBase: deps.stripeBase });
   const media = env.MEDIA ? { head: k => env.MEDIA.head(k) } : null;
-  const handlers = makeHandlers({ db, stripe, FieldValue, appUrl: String(env.APP_URL || '').replace(/\/$/, ''), adminEmails: env.ADMIN_EMAILS || '', now: deps.now, media, sign: makeSigner(env.DOWNLOAD_SECRET) });
+  const handlers = makeHandlers({ db, stripe, FieldValue, appUrl: String(env.APP_URL || '').replace(/\/$/, ''), adminEmails: env.ADMIN_EMAILS || '', now: deps.now, media, sign: makeSigner(env.DOWNLOAD_SECRET), fetch: f });
   const verify = makeIdTokenVerifier(env.FIREBASE_PROJECT_ID, { fetch: f, now: deps.now, jwksUrl: deps.jwksUrl });
   cached = { key, handlers, verify, db, stripe };
   return cached;

@@ -109,3 +109,16 @@ export function countdown(at, now = Date.now()) {
   const p = n => String(n).padStart(2, '0');
   return `${d}D ${p(h)}H ${p(m)}M ${p(s)}S`;
 }
+
+// A seller's Shopify store: the myshopify.com address plus its public Storefront access token.
+// Admin tokens (shpat_ and friends) are refused: they're private and must never be shared.
+export const cleanShopDomain = d => String(d || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+export function checkShopify(d = {}) {
+  const domain = cleanShopDomain(d.domain), token = String(d.token || '').trim();
+  if (!domain) return { error: 'Enter your store address.' };
+  if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(domain)) return { error: 'Use your store’s myshopify.com address, like your-store.myshopify.com.' };
+  if (!token) return { error: 'Enter your Storefront access token.' };
+  if (/^(shpat_|shpss_|shpca_|shppa_)/.test(token)) return { error: 'That’s a private Admin token. Never share it. Use the public Storefront access token instead.' };
+  if (!/^[A-Za-z0-9_-]{16,80}$/.test(token)) return { error: 'That doesn’t look like a Storefront access token.' };
+  return { shop: { domain, token } };
+}

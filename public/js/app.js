@@ -96,10 +96,14 @@ $('#signinForm').addEventListener('submit', async e => {
   } catch (err) { signErr(err); }
 });
 $('#signBtn').onclick = () => api.user ? api.signOut().then(() => { toast('Signed out.'); location.hash = '#/'; }) : openSignIn();
+let lastUid;
 api.onAuth(u => {
   $('#signBtn').textContent = u ? 'Sign out' : 'Sign in';
   $('#libLink').hidden = !u;
-  if (/^#\/(sell|library|cart)/.test(location.hash)) route();
+  // re-draw signed-in pages only when the person actually changes (not on the first report at load)
+  const uid = u?.uid || null;
+  if (lastUid !== undefined && uid !== lastUid && /^#\/(sell|library|cart)/.test(location.hash)) route();
+  lastUid = uid;
 });
 
 // ---------- shared bits ----------
@@ -280,22 +284,71 @@ async function sell() {
       <div class="panel" style="display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between">
         <div><h3 class="hd" style="margin: 0; font-size: 26px">Payouts</h3><p class="dim" style="margin: 4px 0 0">${me.payoutsReady ? 'Stripe is set up. Your listings are live.' : me.hasPayouts ? 'Finish your Stripe setup so your listings can go live.' : 'Connect Stripe to get paid. Your listings stay hidden until you do.'}</p></div>
         <div style="display: flex; gap: 10px; align-items: center"><span class="pill ${me.payoutsReady ? 'ok' : 'warn'}">${me.payoutsReady ? 'ready' : 'not set up'}</span><button type="button" class="btn ${me.payoutsReady ? '' : 'red'}" id="payBtn">${me.payoutsReady ? 'Open Stripe dashboard' : me.hasPayouts ? 'Finish Stripe setup' : 'Set up payouts'}</button></div></div>
+      <div class="panel" id="shopPanel"></div>
       <div class="panel"><h3 class="hd" style="margin: 0 0 16px; font-size: 26px" id="formTitle">New listing</h3><div id="listingForm"></div></div>
       <div><h3 class="hd" style="font-size: 30px; margin: 16px 0 4px">Your listings</h3><div id="mine"><p class="dim">digging…</p></div></div>
       <div><h3 class="hd" style="font-size: 30px; margin: 16px 0 4px">Sales</h3><div id="sales"></div></div>
-      ${me.isAdmin ? `<div class="panel"><h3 class="hd" style="margin: 0 0 6px; font-size: 26px">Admin: upcoming drops</h3><p class="dim" style="margin: 0 0 14px">These show on the <a href="#/drops" class="accent">Drops</a> page with a countdown.</p><div id="dropAdmin"></div></div>
+      ${me.isAdmin ? `<div class="panel" id="officialShopPanel"></div>
+        <div class="panel"><h3 class="hd" style="margin: 0 0 6px; font-size: 26px">Admin: upcoming drops</h3><p class="dim" style="margin: 0 0 14px">These show on the <a href="#/drops" class="accent">Drops</a> page with a countdown.</p><div id="dropAdmin"></div></div>
         <div><h3 class="hd" style="font-size: 30px; margin: 16px 0 4px">Admin: official orders</h3><div id="officialSales"></div></div>` : ''}
     </div></section>`);
   $('#profileForm').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { await call('saveProfile', { displayName: e.target.displayName.value }); await api.refreshProfile(); toast('Saved.'); }); };
   $('#payBtn').onclick = e => busy(e.currentTarget, async () => { location.href = (await call('connectOnboard')).url; });
+  shopPanel(me, false);
+  if (me.isAdmin) shopPanel(me, true);
   listingForm(me, null);
   loadMine(me);
   loadSales('#sales', () => api.mySales());
   if (me.isAdmin) { dropAdmin(); loadSales('#officialSales', async () => (await call('officialOrders')).orders); }
 }
 
+// ---------- Shopify connection (required before listing) ----------
+function shopPanel(me, official) {
+  const box = $(official ? '#officialShopPanel' : '#shopPanel');
+  const shop = official ? me.officialShop : me.shopify;
+  const title = official ? 'Admin: The Burrow’s Shopify store' : 'Shopify store';
+  const why = official ? 'Official drops can only be posted while The Burrow’s own store is connected.' : 'Required: your listings only show while your Shopify store is connected. Buyers still check out here through Stripe.';
+  if (shop) {
+    box.innerHTML = `<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between">
+      <div><h3 class="hd" style="margin: 0; font-size: 26px">${title}</h3><p class="dim" style="margin: 4px 0 0">Connected: <b style="color: var(--ink)">${esc(shop.shopName)}</b> (${esc(shop.domain)})</p></div>
+      <div style="display: flex; gap: 10px; align-items: center"><span class="pill ok">connected</span><button type="button" class="btn small" data-disc>Disconnect</button></div></div>`;
+    box.querySelector('[data-disc]').onclick = e => {
+      if (!confirm(official ? 'Disconnect The Burrow’s store? Official drops come down until you reconnect.' : 'Disconnect your store? Your listings come down until you reconnect.')) return;
+      busy(e.currentTarget, async () => { await call('disconnectShopify', { official }); toast('Disconnected.'); await api.refreshProfile(); sell(); });
+    };
+    return;
+  }
+  box.innerHTML = `<h3 class="hd" style="margin: 0; font-size: 26px">${title}</h3>
+    <p class="dim" style="margin: 4px 0 12px">${why}</p>
+    <details ${official ? '' : 'open'}><summary class="hd" style="cursor: pointer; font-size: 18px">How to get your Storefront token</summary>
+      <ol style="margin: 10px 0 14px; padding-left: 22px; line-height: 1.6">
+        <li>In Shopify admin, open <b>Settings → Apps and sales channels</b> and add the free <b>Headless</b> sales channel.</li>
+        <li>In Headless, create a storefront and copy its <b>public access token</b> (the Storefront API one).</li>
+        <li>Your store address is the <b>myshopify.com</b> one under <b>Settings → Domains</b>.</li>
+      </ol>
+      <p class="dim" style="font-size: 16px; margin: 0 0 12px">Never paste an Admin token (it starts with shpat_). The public Storefront token is all The Burrow needs.</p></details>
+    <form class="form" data-shopform>
+      <label>Store address<input name="domain" placeholder="your-store.myshopify.com" autocapitalize="off" spellcheck="false" required></label>
+      <label>Storefront access token<input name="token" autocapitalize="off" spellcheck="false" autocomplete="off" required></label>
+      <div class="full"><button class="btn red">Connect store</button></div></form>`;
+  box.querySelector('[data-shopform]').onsubmit = e => {
+    e.preventDefault();
+    const f = e.target;
+    busy(e.submitter, async () => {
+      const r = await call('connectShopify', { domain: f.domain.value, token: f.token.value, official });
+      toast(`Connected ${r.shopName}.`);
+      await api.refreshProfile(); sell();
+    });
+  };
+}
+
 function listingForm(me, l) {
   const box = $('#listingForm');
+  if (!me.shopify && !(me.isAdmin && me.officialShop) && !l) {
+    $('#formTitle').textContent = 'New listing';
+    box.innerHTML = `<p class="note" style="margin: 0">Connect your Shopify store above to start listing. Every product on The Burrow comes from a seller with a connected store.</p>`;
+    return;
+  }
   $('#formTitle').textContent = l ? `Edit “${l.title}”` : 'New listing';
   const type = l?.type || 'beat';
   box.innerHTML = `<form class="form" id="lf">
@@ -345,7 +398,7 @@ function listingForm(me, l) {
       if (t !== 'merch' && f.file.files[0]) data.fileKey = await up('file', f.file.files[0], 'full file');
       prog.hidden = true;
       const r = await call('saveListing', data);
-      toast(r.needsPayouts ? 'Saved. It goes live once your Stripe payouts are set up.' : 'Saved. It’s live.');
+      toast(r.needsPayouts ? 'Saved. It goes live once your Stripe payouts are set up.' : r.active ? 'Saved. It’s live.' : 'Saved.');
       listingForm(me, null); loadMine(me);
     });
   };
@@ -357,7 +410,7 @@ async function loadMine(me) {
     const mine = await api.myListings();
     box.innerHTML = mine.length ? mine.map(l => `<div class="rowline"><div><a href="#/item/${esc(l.id)}" class="hd">${esc(l.title)}</a> ${l.official ? '<span class="pill warn">official</span>' : ''}
       <div class="dim" style="font-size: 17px">${esc(l.type)} · ${money(l.price)} · ${l.sold || 0} sold${l.type === 'merch' && l.stock != null ? ` · ${l.stock} left` : ''}</div></div>
-      <div style="display: flex; gap: 10px; align-items: center"><span class="pill ${l.active ? 'ok' : 'off'}">${l.active ? 'live' : l.listed ? 'waiting on payouts' : 'hidden'}</span>
+      <div style="display: flex; gap: 10px; align-items: center"><span class="pill ${l.active ? 'ok' : 'off'}">${l.active ? 'live' : !l.listed ? 'hidden' : (l.official ? !me.officialShop : !me.shopify) ? 'needs Shopify' : 'waiting on payouts'}</span>
       <button type="button" class="btn small" data-edit="${esc(l.id)}">Edit</button><button type="button" class="btn small" data-del="${esc(l.id)}">Delete</button></div></div>`).join('') : '<p class="dim">nothing listed yet.</p>';
     box.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => { listingForm(me, mine.find(x => x.id === b.dataset.edit)); $('#listingForm').scrollIntoView({ behavior: 'smooth', block: 'center' }); });
     box.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
@@ -389,6 +442,7 @@ async function dropAdmin() {
       <label>Drops on<input name="dropAt" type="datetime-local" required></label>
       <label>Note (optional)<input name="note" maxlength="140" placeholder="limited to 50, etc."></label>
       <div class="full"><button class="btn red">Add drop</button></div></form>`;
+  if (!document.body.contains(box)) return;
   box.querySelectorAll('[data-deldrop]').forEach(b => b.onclick = () => busy(b, async () => { await call('deleteDrop', { id: b.dataset.deldrop }); dropAdmin(); }));
   $('#df').onsubmit = e => { e.preventDefault(); const f = e.target; busy(e.submitter, async () => {
     await call('saveDrop', { title: f.title.value, type: f.type.value, dropAt: new Date(f.dropAt.value).getTime(), note: f.note.value });

@@ -13,7 +13,7 @@ import * as L from './logic.js';
 const err = (code, message) => Object.assign(new Error(message), { code });
 const fail = (code, message) => { throw err(code, message); };
 
-export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '', now = () => Date.now(), media = null, sign }) {
+export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '', now = () => Date.now(), media = null, sign, fetch: fetchFn = (...a) => fetch(...a) }) {
   const ts = () => FieldValue.serverTimestamp();
   const inc = n => FieldValue.increment(n);
   const get = async path => { const s = await db.doc(path).get(); return s.exists ? { id: s.id, ...s.data() } : null; };
@@ -24,7 +24,74 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
   // ---------- account ----------
   async function me(user) {
     const u = await get(`users/${user.uid}`);
-    return { uid: user.uid, displayName: displayName(u, user), hasPayouts: !!u?.stripeAccountId, payoutsReady: !!u?.payoutsReady, isAdmin: isAdmin(user) };
+    const out = { uid: user.uid, displayName: displayName(u, user), hasPayouts: !!u?.stripeAccountId, payoutsReady: !!u?.payoutsReady, isAdmin: isAdmin(user), shopify: u?.shopify || null };
+    if (out.isAdmin) out.officialShop = (await get('config/officialShop')) || null;
+    return out;
+  }
+
+  // ---------- Shopify: every listing needs a connected store (sellers: their own; official drops: The Burrow's) ----------
+  // A listing is live only when it's listed, not deleted, its store is connected and (for sellers) payouts are ready.
+  const liveFor = (l, { shop, payoutsReady }) => !!(l.listed && !l.deleted && shop && (l.official || payoutsReady));
+
+  async function refreshListings(filter, state) {
+    const r = await db.collection('listings').where(...filter).get();
+    for (const d of r.docs) {
+      const l = d.data();
+      if (filter[0] === 'sellerId' && l.official) continue;
+      const active = liveFor(l, state);
+      if (active !== !!l.active) await d.ref.update({ active });
+    }
+  }
+
+  async function verifyShop(domain, token) {
+    let res;
+    try {
+      res = await fetchFn(`https://${domain}/api/2026-10/graphql.json`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Shopify-Storefront-Access-Token': token },
+        body: JSON.stringify({ query: '{ shop { name } }' }),
+      });
+    } catch { fail('failed-precondition', 'Couldn’t reach that Shopify store. Check the address.'); }
+    if (res.status === 401 || res.status === 403) fail('invalid-argument', 'Shopify didn’t accept that token. Copy the Storefront access token again.');
+    if (res.status === 404) fail('invalid-argument', 'No Shopify store at that address.');
+    if (!res.ok) fail('failed-precondition', `Shopify answered ${res.status}. Try again in a minute.`);
+    const body = await res.json().catch(() => ({}));
+    if (body.errors?.length || !body.data?.shop?.name) fail('invalid-argument', body.errors?.[0]?.message || 'That store didn’t answer like a Shopify store.');
+    return body.data.shop.name;
+  }
+
+  async function connectShopify(user, data = {}) {
+    const official = !!data.official;
+    if (official && !isAdmin(user)) fail('permission-denied', 'Only The Burrow’s admins can connect the official store.');
+    const c = L.checkShopify(data);
+    if (c.error) fail('invalid-argument', c.error);
+    const shopName = await verifyShop(c.shop.domain, c.shop.token);
+    const info = { domain: c.shop.domain, shopName: String(shopName).slice(0, 80), connectedAt: now() };
+    if (official) {
+      await db.doc('config/officialShop').set({ ...info, by: user.uid });
+      await db.doc('configPrivate/officialShop').set({ token: c.shop.token });
+      await refreshListings(['official', '==', true], { shop: true, payoutsReady: true });
+    } else {
+      await db.doc(`users/${user.uid}`).set({ shopify: info, updatedAt: ts() }, { merge: true });
+      await db.doc(`usersPrivate/${user.uid}`).set({ shopifyToken: c.shop.token }, { merge: true });
+      const u = await get(`users/${user.uid}`);
+      await refreshListings(['sellerId', '==', user.uid], { shop: true, payoutsReady: !!u?.payoutsReady });
+    }
+    return info;
+  }
+
+  async function disconnectShopify(user, data = {}) {
+    const official = !!data.official;
+    if (official && !isAdmin(user)) fail('permission-denied', 'Only The Burrow’s admins can disconnect the official store.');
+    if (official) {
+      await db.doc('config/officialShop').delete();
+      await db.doc('configPrivate/officialShop').delete();
+      await refreshListings(['official', '==', true], { shop: false });
+    } else {
+      await db.doc(`users/${user.uid}`).set({ shopify: null, updatedAt: ts() }, { merge: true });
+      await db.doc(`usersPrivate/${user.uid}`).set({ shopifyToken: null }, { merge: true });
+      await refreshListings(['sellerId', '==', user.uid], { shop: false });
+    }
+    return { ok: true };
   }
 
   async function saveProfile(user, data = {}) {
@@ -69,13 +136,8 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     const ready = !!(acct.details_submitted && (acct.charges_enabled || acct.capabilities?.card_payments === 'active'));
     await db.doc(`users/${uid}`).set({ stripeAccountId: acct.id, payoutsReady: ready, updatedAt: ts() }, { merge: true });
     // listings go live (or come down) with the payout account
-    const mine = await db.collection('listings').where('sellerId', '==', uid).get();
-    for (const d of mine.docs) {
-      const l = d.data();
-      if (l.official) continue;
-      const active = !!(l.listed && !l.deleted && ready);
-      if (active !== !!l.active) await d.ref.update({ active });
-    }
+    const u = await get(`users/${uid}`);
+    await refreshListings(['sellerId', '==', uid], { shop: !!u?.shopify, payoutsReady: ready });
     return ready;
   }
 
@@ -115,12 +177,14 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
       if (!fileKey) fail('invalid-argument', 'Upload the file buyers will download.');
     }
     const u = await get(`users/${owner}`);
+    const shop = official ? await get('config/officialShop') : u?.shopify;
+    if (!shop) fail('failed-precondition', official ? 'Connect The Burrow’s Shopify store before posting official drops.' : 'Connect your Shopify store before you list anything.');
     const listed = data.listed !== false;
     const doc = {
       ...c.listing, official, imageKey, previewKey, listed, deleted: false,
       sellerId: owner,
       sellerName: official ? 'The Burrow' : displayName(u, owner === user.uid ? user : {}),
-      active: listed && (official || !!u?.payoutsReady),
+      active: liveFor({ listed, deleted: false, official }, { shop: true, payoutsReady: !!u?.payoutsReady }),
       updatedAt: ts(),
     };
     const ref = id ? db.doc(`listings/${id}`) : db.collection('listings').doc();
@@ -298,5 +362,5 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     return { ok: true };
   }
 
-  return { saveDrop, deleteDrop, me, saveProfile, connectOnboard, payoutStatus, syncAccount, saveListing, deleteListing, checkout, handleEvent, markShipped, officialOrders, downloadLink, resolveDownload, isAdmin };
+  return { connectShopify, disconnectShopify, saveDrop, deleteDrop, me, saveProfile, connectOnboard, payoutStatus, syncAccount, saveListing, deleteListing, checkout, handleEvent, markShipped, officialOrders, downloadLink, resolveDownload, isAdmin };
 }

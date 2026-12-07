@@ -14,9 +14,17 @@ function setup() {
   const db = makeDb(), stripe = makeStripe();
   const media = { head: async k => !k.includes('missing') };
   const sign = async t => 'sig' + t.length;
-  const h = makeHandlers({ db, stripe, FieldValue, appUrl: 'https://burrow.test', adminEmails: 'boss@x.test', media, sign });
+  // fake Shopify Storefront API: good-token works, anything else is refused
+  const shopFetch = async (url, opts) => {
+    const tok = opts.headers['X-Shopify-Storefront-Access-Token'];
+    if (url.includes('nostore')) return { ok: false, status: 404, json: async () => ({}) };
+    if (tok !== 'goodtoken1234567890') return { ok: false, status: 401, json: async () => ({}) };
+    return { ok: true, status: 200, json: async () => ({ data: { shop: { name: 'Grave Goods' } } }) };
+  };
+  const h = makeHandlers({ db, stripe, FieldValue, appUrl: 'https://burrow.test', adminEmails: 'boss@x.test', media, sign, fetch: shopFetch });
   return { db, stripe, h };
 }
+const SHOP = { domain: 'grave-goods.myshopify.com', token: 'goodtoken1234567890' };
 const beat = { type: 'beat', title: 'Coffin Bounce', price: 3000, bpm: 140, musicKey: 'F#m', previewKey: 'pub/sel/a.mp3', fileKey: 'priv/sel/a.wav' };
 const tee = { type: 'merch', title: 'Burrow Tee', price: 2500, sizes: 'S,M,L', stock: 2 };
 
@@ -34,6 +42,7 @@ test('listing checks', () => {
 
 test('seller onboards, listing stays hidden until payouts are ready, then goes live', async () => {
   const { db, stripe, h } = setup();
+  await h.connectShopify(seller, SHOP);
   const r = await h.connectOnboard(seller);
   assert.match(r.url, /onboard\/acct_1/);
   assert.deepEqual(stripe.calls.accounts[0].metadata, { burrow_uid: 'sel', app: 'burrow' });
@@ -56,6 +65,7 @@ test('Nightdrive account updates on the shared Stripe account are ignored', asyn
 
 test('uploads must belong to the seller; digital needs preview and file', async () => {
   const { h } = setup();
+  await h.connectShopify(seller, SHOP);
   await assert.rejects(h.saveListing(seller, { ...beat, fileKey: 'priv/other/a.wav' }), /isn’t one of your uploads/);
   await assert.rejects(h.saveListing(seller, { ...beat, previewKey: null }), /preview/);
   await assert.rejects(h.saveListing(seller, { ...beat, fileKey: 'priv/sel/missing.wav' }), /didn’t finish/);
@@ -63,6 +73,8 @@ test('uploads must belong to the seller; digital needs preview and file', async 
 });
 
 async function liveSeller(t) {
+  await t.h.connectShopify(seller, SHOP);
+  await t.h.connectShopify(admin, { ...SHOP, official: true });
   await t.h.connectOnboard(seller);
   await t.h.syncAccount({ id: 'acct_1', details_submitted: true, charges_enabled: true, metadata: { burrow_uid: 'sel' } });
 }
@@ -90,6 +102,7 @@ test('community checkout: charged on the seller account with a 5% fee, then down
 
 test('official drop: platform account, no fee, shipping collected, stock goes down', async () => {
   const t = setup();
+  await t.h.connectShopify(admin, { ...SHOP, official: true });
   const { id } = await t.h.saveListing(admin, { ...tee, official: true });
   assert.equal(t.db.read(`listings/${id}`).active, true);
   await assert.rejects(t.h.checkout(buyer, { items: [{ id, qty: 1 }] }), /size/);
@@ -148,4 +161,34 @@ test('drops: admins only, dates checked, countdown text', async () => {
   assert.equal(L.countdown(at, at + 1), null);
   await t.h.deleteDrop(admin, { id });
   assert.equal(t.db.read(`drops/${id}`), undefined);
+});
+
+test('shopify: every listing needs a connected store; disconnecting takes listings down', async () => {
+  const t = setup();
+  await assert.rejects(t.h.saveListing(seller, beat), /Connect your Shopify store/);
+  await assert.rejects(t.h.saveListing(admin, { ...tee, official: true }), /Connect The Burrow’s Shopify store/);
+  await assert.rejects(t.h.connectShopify(seller, { domain: 'grave-goods.myshopify.com', token: 'shpat_abcdefghijklmnop1234' }), /Admin token/);
+  await assert.rejects(t.h.connectShopify(seller, { domain: 'grave.com', token: 'goodtoken1234567890' }), /myshopify\.com/);
+  await assert.rejects(t.h.connectShopify(seller, { ...SHOP, token: 'wrongtoken123456789' }), /didn’t accept/);
+  await assert.rejects(t.h.connectShopify(seller, { domain: 'nostore.myshopify.com', token: 'goodtoken1234567890' }), /No Shopify store/);
+  await assert.rejects(t.h.connectShopify(buyer, { ...SHOP, official: true }), /admins/);
+  const info = await t.h.connectShopify(seller, { domain: 'https://Grave-Goods.myshopify.com/admin', token: 'goodtoken1234567890' });
+  assert.equal(info.domain, 'grave-goods.myshopify.com');
+  assert.equal(info.shopName, 'Grave Goods');
+  assert.equal(t.db.read('usersPrivate/sel').shopifyToken, 'goodtoken1234567890');
+  assert.equal((await t.h.me(seller)).shopify.shopName, 'Grave Goods');
+  await t.h.connectOnboard(seller);
+  await t.h.syncAccount({ id: 'acct_1', details_submitted: true, charges_enabled: true, metadata: { burrow_uid: 'sel' } });
+  const { id } = await t.h.saveListing(seller, beat);
+  assert.equal(t.db.read(`listings/${id}`).active, true);
+  await t.h.disconnectShopify(seller);
+  assert.equal(t.db.read(`listings/${id}`).active, false);
+  await t.h.connectShopify(seller, SHOP);
+  assert.equal(t.db.read(`listings/${id}`).active, true);
+  await t.h.connectShopify(admin, { ...SHOP, official: true });
+  const off = await t.h.saveListing(admin, { ...tee, official: true });
+  assert.equal(t.db.read(`listings/${off.id}`).active, true);
+  assert.equal((await t.h.me(admin)).officialShop.domain, 'grave-goods.myshopify.com');
+  await t.h.disconnectShopify(admin, { official: true });
+  assert.equal(t.db.read(`listings/${off.id}`).active, false);
 });
