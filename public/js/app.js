@@ -21,7 +21,7 @@ const busy = async (btn, fn) => {
 };
 
 // ---------- cart (kept in this browser) ----------
-const CART = 'burrow-cart';
+const CART = 'richgxth-cart';
 const cart = {
   get: () => { try { return JSON.parse(localStorage.getItem(CART)) || []; } catch { return []; } },
   set(items) { try { localStorage.setItem(CART, JSON.stringify(items)); } catch {} $('#cartCount').textContent = items.reduce((n, i) => n + i.qty, 0); },
@@ -226,7 +226,7 @@ function cartView() {
     busy(b, async () => {
       const mine = cart.get().filter(it => it.seller === b.dataset.checkout).map(({ id, qty, size }) => ({ id, qty, size }));
       const r = await call('checkout', { items: mine });
-      sessionStorage.setItem('burrow-paying', b.dataset.checkout);
+      sessionStorage.setItem('richgxth-paying', b.dataset.checkout);
       location.href = r.url;
     });
   });
@@ -237,8 +237,8 @@ async function library() {
   if (!api.user) { view.innerHTML = needSignIn('see your library'); return; }
   const paid = new URLSearchParams(location.hash.split('?')[1] || '').get('paid');
   if (paid) {
-    const seller = sessionStorage.getItem('burrow-paying');
-    if (seller) { cart.set(cart.get().filter(it => it.seller !== seller)); sessionStorage.removeItem('burrow-paying'); }
+    const seller = sessionStorage.getItem('richgxth-paying');
+    if (seller) { cart.set(cart.get().filter(it => it.seller !== seller)); sessionStorage.removeItem('richgxth-paying'); }
   }
   view.innerHTML = wrap(`<section class="block"><div class="sechead"><div><h2 class="rough">Library</h2><p>your beats, songs and orders.</p></div></div>
     ${paid ? '<p class="note" id="paidNote">Payment received. Your stuff shows up here in a few seconds.</p>' : ''}

@@ -13,7 +13,7 @@ export const firebaseConfig = {
 };
 
 // The Cloudflare Worker that handles payments, uploads and downloads (it also serves the site).
-export const apiUrl = 'https://theburrow.creynolds1126-2006.workers.dev';
+export const apiUrl = 'https://richgxth.creynolds1126-2006.workers.dev';
 
 // Where the Shows section points.
 export const nightdriveUrl = 'https://nightdrive.life';

@@ -109,7 +109,7 @@ export async function handleRequest(req, env, deps) {
   if (req.method === 'GET' && url.pathname === '/api/health') {
     const has = k => !!String(env[k] || '').trim();
     return json({
-      ok: true, service: 'theburrow-api', project: env.FIREBASE_PROJECT_ID || null,
+      ok: true, service: 'richgxth-api', project: env.FIREBASE_PROJECT_ID || null,
       configured: { firebaseServiceAccount: has('FIREBASE_SERVICE_ACCOUNT'), stripeSecretKey: has('STRIPE_SECRET_KEY'), stripeWebhookSecret: has('STRIPE_WEBHOOK_SECRET'), downloadSecret: has('DOWNLOAD_SECRET'), mediaBucket: !!env.MEDIA },
       stripeMode: /^sk_live_/.test(env.STRIPE_SECRET_KEY || '') ? 'live' : /^sk_test_/.test(env.STRIPE_SECRET_KEY || '') ? 'test' : null,
     }, 200, cors);

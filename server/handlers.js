@@ -6,7 +6,7 @@
 //  - community items are charged on the seller's own Express account (Stripe covers losses there),
 //    with the 5% platform fee taken automatically as an application fee;
 //  - official RichGXTH drops are charged on the platform account itself, with no fee.
-// The same Stripe account also serves Nightdrive, so everything here is tagged app=burrow and
+// The same Stripe account also serves Nightdrive, so everything here is tagged app=richgxth and
 // events without that tag are ignored (and Nightdrive ignores ours).
 import * as L from './logic.js';
 
@@ -93,7 +93,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
 
   // the simple setup: read products from the store's public storefront (no Shopify app needed)
   // Shopify storefronts turn away requests without a user agent
-  const UA = { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0 (compatible; RichGXTH/1.0; +https://loss23.github.io/TheBurrow)' };
+  const UA = { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0 (compatible; RichGXTH/1.0; +https://loss23.github.io/richgxth)' };
   async function storefrontProducts(domain) {
     const out = [];
     for (let page = 1; page <= 4; page++) {
@@ -391,8 +391,8 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
       const acct = await stripe.accounts.create({
         controller: { fees: { payer: 'account' }, losses: { payments: 'stripe' }, stripe_dashboard: { type: 'express' }, requirement_collection: 'stripe' },
         email: user.email || undefined,
-        // burrow_uid, not uid: Nightdrive's webhook reads metadata.uid on the same Stripe account
-        metadata: { burrow_uid: user.uid, app: 'burrow' },
+        // richgxth_uid, not uid: Nightdrive's webhook reads metadata.uid on the same Stripe account
+        metadata: { richgxth_uid: user.uid, app: 'richgxth' },
         capabilities: { card_payments: { requested: true }, transfers: { requested: true } },
         business_profile: { product_description: 'Beats, songs and merch sold on RichGXTH' },
       });
@@ -410,7 +410,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
   }
 
   async function syncAccount(acct) {
-    const uid = acct.metadata?.burrow_uid;
+    const uid = acct.metadata?.richgxth_uid || acct.metadata?.burrow_uid; // burrow_uid: accounts made before the rename
     if (!uid) return 'ignored';
     const ready = !!(acct.details_submitted && (acct.charges_enabled || acct.capabilities?.card_payments === 'active'));
     await db.doc(`users/${uid}`).set({ stripeAccountId: acct.id, payoutsReady: ready, updatedAt: ts() }, { merge: true });
@@ -424,7 +424,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     const u = await get(`users/${user.uid}`);
     if (!u?.stripeAccountId) return { hasPayouts: false, payoutsReady: false };
     const acct = await stripe.accounts.retrieve(u.stripeAccountId);
-    return { hasPayouts: true, payoutsReady: await syncAccount({ ...acct, metadata: { ...acct.metadata, burrow_uid: user.uid } }) };
+    return { hasPayouts: true, payoutsReady: await syncAccount({ ...acct, metadata: { ...acct.metadata, richgxth_uid: user.uid } }) };
   }
 
   // ---------- listings ----------
@@ -515,7 +515,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
       lines: q.lines, total: q.total, fee: q.fee, shipping: null, needsShipping: q.shipping,
       status: 'pending', createdAt: ts(),
     });
-    const meta = { app: 'burrow', kind: 'burrow', orderId: orderRef.id, uid: user.uid, m_no: '1' };
+    const meta = { app: 'richgxth', kind: 'richgxth', orderId: orderRef.id, uid: user.uid, m_no: '1' };
     try {
       const session = await stripe.checkout.sessions.create({
         mode: 'payment',
@@ -539,7 +539,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
   async function handleEvent(event) {
     const o = event.data?.object || {};
     if (event.type === 'account.updated') return syncAccount(o);
-    if (o.metadata?.app !== 'burrow') return 'ignored'; // a Nightdrive payment on the shared account
+    if (!['richgxth', 'burrow'].includes(o.metadata?.app)) return 'ignored'; // a Nightdrive payment on the shared account
     if (event.type === 'checkout.session.expired') {
       const ord = await get(`orders/${o.metadata.orderId}`);
       if (ord?.status === 'pending') await db.doc(`orders/${ord.id}`).update({ status: 'expired' });
@@ -547,7 +547,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     }
     if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
       if (o.payment_status !== 'paid') return 'unpaid';
-      const marker = db.doc(`burrowPayments/${o.id}`);
+      const marker = db.doc(`richgxthPayments/${o.id}`);
       const first = await db.runTransaction(async tx => {
         if ((await tx.get(marker)).exists) return false;
         tx.set(marker, { orderId: o.metadata.orderId, amount: o.amount_total, paymentIntent: o.payment_intent || null, at: ts() });

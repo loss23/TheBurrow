@@ -50,7 +50,7 @@ function setup() {
     if (query.includes('orderCreate')) { shop.orders.push(variables); return reply(200, { data: { orderCreate: { order: { id: 'gid://shopify/Order/9' + shop.orders.length, name: '#100' + shop.orders.length }, userErrors: [] } } }); }
     return reply(400, { errors: [{ message: 'unexpected query' }] });
   };
-  const h = makeHandlers({ db, stripe, FieldValue, appUrl: 'https://burrow.test', adminEmails: 'boss@x.test', media, sign, fetch: shopFetch });
+  const h = makeHandlers({ db, stripe, FieldValue, appUrl: 'https://richgxth.test', adminEmails: 'boss@x.test', media, sign, fetch: shopFetch });
   return { db, stripe, h, shop };
 }
 const SHOP = { domain: 'grave-goods.myshopify.com', token: 'shpat_goodtoken1234567890' };
@@ -75,13 +75,13 @@ test('seller onboards, listing stays hidden until payouts are ready, then goes l
   await h.connectShopify(seller, SHOP);
   const r = await h.connectOnboard(seller);
   assert.match(r.url, /onboard\/acct_1/);
-  assert.deepEqual(stripe.calls.accounts[0].metadata, { burrow_uid: 'sel', app: 'burrow' });
+  assert.deepEqual(stripe.calls.accounts[0].metadata, { richgxth_uid: 'sel', app: 'richgxth' });
   assert.equal(stripe.calls.accounts[0].controller.losses.payments, 'stripe');
   const s = await h.saveListing(seller, beat);
   assert.equal(s.active, false);
   assert.equal(s.needsPayouts, true);
   assert.equal(db.read(`listingsPrivate/${s.id}`).fileKey, 'priv/sel/a.wav');
-  await h.handleEvent({ type: 'account.updated', data: { object: { id: 'acct_1', details_submitted: true, charges_enabled: true, metadata: { burrow_uid: 'sel' } } } });
+  await h.handleEvent({ type: 'account.updated', data: { object: { id: 'acct_1', details_submitted: true, charges_enabled: true, metadata: { richgxth_uid: 'sel' } } } });
   assert.equal(db.read(`listings/${s.id}`).active, true);
   assert.equal(db.read('users/sel').payoutsReady, true);
 });
@@ -106,7 +106,7 @@ async function liveSeller(t) {
   await t.h.connectShopify(seller, SHOP);
   await t.h.connectShopify(admin, { ...SHOP, official: true });
   await t.h.connectOnboard(seller);
-  await t.h.syncAccount({ id: 'acct_1', details_submitted: true, charges_enabled: true, metadata: { burrow_uid: 'sel' } });
+  await t.h.syncAccount({ id: 'acct_1', details_submitted: true, charges_enabled: true, metadata: { richgxth_uid: 'sel' } });
 }
 
 test('community checkout: charged on the seller account with a 5% fee, then download unlocks', async () => {
@@ -117,7 +117,7 @@ test('community checkout: charged on the seller account with a 5% fee, then down
   const s = t.stripe.calls.sessions[0];
   assert.equal(s._account, 'acct_1');
   assert.equal(s.payment_intent_data.application_fee_amount, 150);
-  assert.equal(s.metadata.app, 'burrow');
+  assert.equal(s.metadata.app, 'richgxth');
   assert.equal(s.shipping_address_collection, undefined);
   await assert.rejects(t.h.downloadLink(buyer, { listingId: id }), /Buy it first/);
   const ev = { type: 'checkout.session.completed', account: 'acct_1', data: { object: { id: s.id, payment_status: 'paid', amount_total: 3000, payment_intent: 'pi_1', metadata: s.metadata } } };
@@ -182,7 +182,7 @@ test('deleted listings can’t be bought but buyers keep downloads', async () =>
 });
 
 test('worker: health, upload validation, webhook signature', async () => {
-  const env = { FIREBASE_PROJECT_ID: 'p', APP_URL: 'https://burrow.test', STRIPE_WEBHOOK_SECRET: 'whsec_1' };
+  const env = { FIREBASE_PROJECT_ID: 'p', APP_URL: 'https://richgxth.test', STRIPE_WEBHOOK_SECRET: 'whsec_1' };
   const health = await (await handleRequest(new Request('https://w.test/api/health'), env)).json();
   assert.equal(health.configured.mediaBucket, false);
   const bad = await handleRequest(new Request('https://w.test/stripe-webhook', { method: 'POST', body: '{}', headers: { 'Stripe-Signature': 't=1,v1=x' } }), {

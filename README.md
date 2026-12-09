@@ -1,6 +1,6 @@
 # RichGXTH
 
-(The repo, Worker and Firebase project keep their original `theburrow` names so existing links, keys and payments keep working.)
+(The Firebase project keeps its original ID, `theburrow-e693a`, because Firebase can’t rename project IDs.)
 
 Merch, beats and songs from the underground. Fans buy, producers and artists sell, and upcoming drops wait in buried crates you dig down to.
 
@@ -40,7 +40,7 @@ wrangler.toml          the Worker, its R2 bucket and settings
 
 **Files:** pictures and audio previews are public at `/media/pub/...`. Full beat and song files are kept private and are only handed out through a download link that expires after 10 minutes and is made only for the seller, an admin or someone who bought it.
 
-**Sharing Stripe with Nightdrive:** every RichGXTH checkout is tagged `app=burrow`, and seller accounts carry `burrow_uid` (not `uid`). Each app's webhook ignores the other app's events.
+**Sharing Stripe with Nightdrive:** every RichGXTH checkout is tagged `app=richgxth`, and seller accounts carry `richgxth_uid` (not `uid`). Each app's webhook ignores the other app's events.
 
 ---
 
@@ -49,7 +49,7 @@ wrangler.toml          the Worker, its R2 bucket and settings
 ### 1. Firebase (Spark plan, free)
 
 1. The project is `theburrow-e693a`, and its web config is already in `public/firebase-config.js`.
-2. **Authentication → Sign-in method:** turn on **Google** and **Email/Password**. Under **Settings → Authorized domains**, add `theburrow.creynolds1126-2006.workers.dev` and `loss23.github.io`.
+2. **Authentication → Sign-in method:** turn on **Google** and **Email/Password**. Under **Settings → Authorized domains**, add `richgxth.creynolds1126-2006.workers.dev` and `loss23.github.io`.
 3. **Firestore Database:** create it in production mode.
 4. **Project settings → Service accounts → Generate new private key.** Keep the JSON private. You'll paste it into Cloudflare in step 3.
 5. Deploy the security rules (the project ID is already in `.firebaserc` and `wrangler.toml`):
@@ -64,7 +64,7 @@ wrangler.toml          the Worker, its R2 bucket and settings
 In the Cloudflare dashboard, open **R2** and turn it on. Cloudflare asks for a payment method, but R2 is free up to 10 GB of storage and 1 million uploads a month, with no download fees. Then:
 
 ```sh
-npx wrangler r2 bucket create theburrow-media
+npx wrangler r2 bucket create richgxth-media
 ```
 
 ### 3. The Worker
@@ -82,11 +82,11 @@ npx wrangler deploy
 
 Put your own email in `ADMIN_EMAILS` in `wrangler.toml` (comma separated for more than one) so you can post official drops and announce upcoming drops. The email has to be verified, which Google sign-in always is.
 
-Check <https://theburrow.creynolds1126-2006.workers.dev/api/health>: everything under `configured` should be `true`.
+Check <https://richgxth.creynolds1126-2006.workers.dev/api/health>: everything under `configured` should be `true`.
 
 ### 4. Stripe webhooks
 
-In the Nightdrive Stripe account, go to **Developers → Webhooks → Add endpoint** and create **two** endpoints for `https://theburrow.creynolds1126-2006.workers.dev/stripe-webhook`:
+In the Nightdrive Stripe account, go to **Developers → Webhooks → Add endpoint** and create **two** endpoints for `https://richgxth.creynolds1126-2006.workers.dev/stripe-webhook`:
 
 1. **Connected accounts:** `account.updated`, `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`.
 2. **Your account:** the three `checkout.session.*` events (official drops are charged here).
@@ -105,4 +105,4 @@ npx wrangler secret put STRIPE_WEBHOOK_SECRET   # whsec_aaa,whsec_bbb
 4. The beat appears in that person's **Library** with a Download button, and the sale shows under **Sell → Sales**, with the 5% fee in Stripe under **Connect → Collected fees**.
 5. As an admin, add an upcoming drop under **Sell → Admin: upcoming drops** and check the **Drops** page.
 
-The site is also published to GitHub Pages at <https://loss23.github.io/TheBurrow/> on every push to `main` (set **Settings → Pages → Source** to **GitHub Actions**). The Worker address is the main one, because Stripe returns buyers there.
+The site is also published to GitHub Pages at <https://loss23.github.io/richgxth/> on every push to `main` (set **Settings → Pages → Source** to **GitHub Actions**). The Worker address is the main one, because Stripe returns buyers there.

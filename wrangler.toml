@@ -1,7 +1,7 @@
-# Cloudflare Worker "theburrow" (free plan): serves the website from public/ and runs the API at
+# Cloudflare Worker "richgxth" (free plan): serves the website from public/ and runs the API at
 # /api/*, public media at /media/*, buyer downloads at /dl/* and the Stripe webhook at /stripe-webhook.
 # Deploy from the repo root:  npx wrangler deploy
-name = "theburrow"
+name = "richgxth"
 main = "server/worker.js"
 compatibility_date = "2025-01-01"
 
@@ -13,11 +13,11 @@ directory = "./public"
 binding = "ASSETS"
 
 # Beat/song files, previews and pictures. Turn on R2 in the Cloudflare dashboard first
-# (free up to 10 GB), then create the bucket:  npx wrangler r2 bucket create theburrow-media
+# (free up to 10 GB), then create the bucket:  npx wrangler r2 bucket create richgxth-media
 # Uncomment once R2 is on and the bucket exists (deploys fail while it points at a missing bucket):
 # [[r2_buckets]]
 # binding = "MEDIA"
-# bucket_name = "theburrow-media"
+# bucket_name = "richgxth-media"
 
 # pull merch from every connected Shopify store once an hour
 [triggers]
@@ -26,9 +26,9 @@ crons = ["23 * * * *"]
 [vars]
 FIREBASE_PROJECT_ID = "theburrow-e693a"
 # Where Stripe sends people back after checkout
-APP_URL = "https://loss23.github.io/TheBurrow"
+APP_URL = "https://loss23.github.io/richgxth"
 # Other sites allowed to call the API, comma separated (localhost is always allowed)
-ALLOWED_ORIGINS = "https://loss23.github.io,https://theburrow.creynolds1126-2006.workers.dev"
+ALLOWED_ORIGINS = "https://loss23.github.io,https://richgxth.creynolds1126-2006.workers.dev"
 # Emails (comma separated) that can post official drops, announce upcoming drops and see official orders
 ADMIN_EMAILS = "creynolds1126.2006@gmail.com"
 
