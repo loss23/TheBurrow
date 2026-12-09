@@ -1,11 +1,11 @@
-// The Burrow's server logic (money and anything sellers can't be trusted to write themselves).
+// RichGXTH's server logic (money and anything sellers can't be trusted to write themselves).
 // Called by app.js. Browsers never write listings, orders or purchases directly: only this code does,
 // with a service account, and firestore.rules blocks browsers from those collections.
 //
 // Payments use Stripe Connect on the shared Nightdrive Stripe account:
 //  - community items are charged on the seller's own Express account (Stripe covers losses there),
 //    with the 5% platform fee taken automatically as an application fee;
-//  - official Burrow drops are charged on the platform account itself, with no fee.
+//  - official RichGXTH drops are charged on the platform account itself, with no fee.
 // The same Stripe account also serves Nightdrive, so everything here is tagged app=burrow and
 // events without that tag are ignored (and Nightdrive ignores ours).
 import * as L from './logic.js';
@@ -30,7 +30,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
   }
 
   // ---------- Shopify: everything sold links to a Shopify product ----------
-  // Each seller (and The Burrow itself, for official drops) connects their store with the Admin API
+  // Each seller (and RichGXTH itself, for official drops) connects their store with the Admin API
   // token of a custom app. Merch is imported from the store automatically; beats and songs are linked
   // to a Shopify product by the seller; every paid sale is created as an order in that store.
   // A listing is live only when it's listed, not deleted, its store is connected and (for sellers)
@@ -48,8 +48,8 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     }
   }
 
-  // the store connection of an owner (uid) or of The Burrow ('official'), with its private token
-  // private credentials live in configPrivate/officialShop (The Burrow) or usersPrivate/{uid} under shopify:
+  // the store connection of an owner (uid) or of RichGXTH ('official'), with its private token
+  // private credentials live in configPrivate/officialShop (RichGXTH) or usersPrivate/{uid} under shopify:
   // { token } for older admin-made apps, or { clientId, clientSecret, accessToken, tokenExp } for Dev Dashboard apps
   const credPath = owner => owner === 'official' ? 'configPrivate/officialShop' : `usersPrivate/${owner}`;
   async function storeOf(owner) {
@@ -93,7 +93,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
 
   // the simple setup: read products from the store's public storefront (no Shopify app needed)
   // Shopify storefronts turn away requests without a user agent
-  const UA = { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0 (compatible; TheBurrow/1.0; +https://loss23.github.io/TheBurrow)' };
+  const UA = { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0 (compatible; RichGXTH/1.0; +https://loss23.github.io/TheBurrow)' };
   async function storefrontProducts(domain) {
     const out = [];
     for (let page = 1; page <= 4; page++) {
@@ -150,7 +150,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     return out;
   }
 
-  // Imports a store's merch (every active product not tagged beat/song) as Burrow listings.
+  // Imports a store's merch (every active product not tagged beat/song) as RichGXTH listings.
   async function syncStore(owner) {
     const store = await storeOf(owner);
     if (!store) return { synced: 0, removed: 0 };
@@ -172,7 +172,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
       const doc = {
         ...m, official, listed, deleted: false,
         sellerId: official ? (store.by || null) : owner,
-        sellerName: official ? 'The Burrow' : displayName(seller, {}),
+        sellerName: official ? 'RichGXTH' : displayName(seller, {}),
         active: liveFor({ listed, deleted: false, official }, state),
         updatedAt: ts(),
       };
@@ -196,7 +196,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
 
   async function connectShopify(user, data = {}) {
     const official = !!data.official;
-    if (official && !isAdmin(user)) fail('permission-denied', 'Only The Burrow’s admins can connect the official store.');
+    if (official && !isAdmin(user)) fail('permission-denied', 'Only RichGXTH’s admins can connect the official store.');
     const c = L.checkShopify(data);
     if (c.error) fail('invalid-argument', c.error);
     if (!c.shop.token && !c.shop.clientId) return connectStorefront(user, official, c.shop.domain);
@@ -246,7 +246,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
 
   async function disconnectShopify(user, data = {}) {
     const official = !!data.official;
-    if (official && !isAdmin(user)) fail('permission-denied', 'Only The Burrow’s admins can disconnect the official store.');
+    if (official && !isAdmin(user)) fail('permission-denied', 'Only RichGXTH’s admins can disconnect the official store.');
     if (official) {
       await db.doc('config/officialShop').delete();
       await db.doc('configPrivate/officialShop').delete();
@@ -291,7 +291,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     return { products: list };
   }
 
-  // Creates the paid order in the seller's (or The Burrow's) Shopify store. Safe to call again:
+  // Creates the paid order in the seller's (or RichGXTH's) Shopify store. Safe to call again:
   // an order already sent is never sent twice.
   async function pushToShopify(orderId) {
     const ref = db.doc(`orders/${orderId}`);
@@ -394,7 +394,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
         // burrow_uid, not uid: Nightdrive's webhook reads metadata.uid on the same Stripe account
         metadata: { burrow_uid: user.uid, app: 'burrow' },
         capabilities: { card_payments: { requested: true }, transfers: { requested: true } },
-        business_profile: { product_description: 'Beats, songs and merch sold on The Burrow' },
+        business_profile: { product_description: 'Beats, songs and merch sold on RichGXTH' },
       });
       u = { ...u, stripeAccountId: acct.id, payoutsReady: false };
       await ref.set({ stripeAccountId: acct.id, payoutsReady: false, displayName: displayName(u, user), createdAt: ts() }, { merge: true });
@@ -441,7 +441,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     if (c.error) fail('invalid-argument', c.error);
     if (c.listing.type === 'merch') fail('invalid-argument', 'Merch comes straight from your Shopify store. Add it there and press Sync now.');
     const official = !!data.official;
-    if (official && !isAdmin(user)) fail('permission-denied', 'Only The Burrow’s admins can post official drops.');
+    if (official && !isAdmin(user)) fail('permission-denied', 'Only RichGXTH’s admins can post official drops.');
     const id = data.id ? String(data.id) : null;
     const old = id ? await get(`listings/${id}`) : null;
     if (id && !old) fail('not-found', 'That listing doesn’t exist.');
@@ -459,7 +459,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     }
     const u = await get(`users/${owner}`);
     const shop = official ? await get('config/officialShop') : u?.shopify;
-    if (!shop) fail('failed-precondition', official ? 'Connect The Burrow’s Shopify store before posting official drops.' : 'Connect your Shopify store before you list anything.');
+    if (!shop) fail('failed-precondition', official ? 'Connect RichGXTH’s Shopify store before posting official drops.' : 'Connect your Shopify store before you list anything.');
     const vm = L.checkVariantMap(data.shopifyVariants !== undefined ? data.shopifyVariants : old?.shopifyVariants);
     if (vm?.error) fail('invalid-argument', vm.error);
     if (!vm?.['']) fail('invalid-argument', 'Link this to its product in your Shopify store, so the sale is recorded there.');
@@ -467,7 +467,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     const doc = {
       ...c.listing, official, imageKey, previewKey, listed, deleted: false, shopifyVariants: vm, shopifyTitle: String(data.shopifyTitle || old?.shopifyTitle || '').slice(0, 120),
       sellerId: owner,
-      sellerName: official ? 'The Burrow' : displayName(u, owner === user.uid ? user : {}),
+      sellerName: official ? 'RichGXTH' : displayName(u, owner === user.uid ? user : {}),
       active: liveFor({ listed, deleted: false, official }, { shop: true, payoutsReady: !!u?.payoutsReady }),
       updatedAt: ts(),
     };
@@ -635,7 +635,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
 
   // ---------- upcoming drops (admins announce them; shown on the Drops page) ----------
   async function saveDrop(user, data = {}) {
-    if (!isAdmin(user)) fail('permission-denied', 'Only The Burrow’s admins can announce drops.');
+    if (!isAdmin(user)) fail('permission-denied', 'Only RichGXTH’s admins can announce drops.');
     const c = L.checkDrop(data, now());
     if (c.error) fail('invalid-argument', c.error);
     const ref = data.id ? db.doc(`drops/${String(data.id)}`) : db.collection('drops').doc();
@@ -644,7 +644,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
   }
 
   async function deleteDrop(user, data = {}) {
-    if (!isAdmin(user)) fail('permission-denied', 'Only The Burrow’s admins can remove drops.');
+    if (!isAdmin(user)) fail('permission-denied', 'Only RichGXTH’s admins can remove drops.');
     await db.doc(`drops/${String(data.id || '')}`).delete();
     return { ok: true };
   }

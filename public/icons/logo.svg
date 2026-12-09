@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect width="64" height="64" rx="12" fill="#0b0707" stroke="none"></rect>
-<path d="M22 30 C 17 16, 17 5, 22 4 C 27 3, 28 16, 28 28" stroke="#e9e1d6" stroke-width="2.6"></path>
-<path d="M37 28 C 39 15, 43 4, 48 6 C 53 8, 47 20, 42 31" stroke="#e9e1d6" stroke-width="2.6"></path>
-<path d="M14 46 C 12 34, 22 27, 32 27 C 43 27, 52 34, 50 46" stroke="#e9e1d6" stroke-width="2.6"></path>
-<path d="M22 36 l 6 6 M28 36 l -6 6 M37 36 l 6 6 M43 36 l -6 6" stroke="#e0242f" stroke-width="2.8"></path>
-<path d="M3 48 C 14 42, 50 42, 61 48 C 52 56, 12 57, 3 48 Z" stroke="#e0242f" stroke-width="2.6" fill="#0b0707"></path>
-<path d="M9 48 C 20 51, 44 51, 55 48 M14 52 l 3 -2 M30 54 l 2 -3 M46 52 l 2 -2" stroke="#5a1218" stroke-width="2"></path>
+<path class="crown-body" d="M11 44 L 7 18 L 20 31 L 32 9 L 44 31 L 57 18 L 53 44 Z" stroke="#e9e1d6" stroke-width="2.6" fill="#0b0707"></path>
+<circle cx="7" cy="17" r="2.2" fill="#e9e1d6" stroke="none"></circle><circle cx="32" cy="8" r="2.4" fill="#e9e1d6" stroke="none"></circle><circle cx="57" cy="17" r="2.2" fill="#e9e1d6" stroke="none"></circle>
+<path d="M10 44 C 22 49, 42 49, 54 44" stroke="#e0242f" stroke-width="2.8"></path>
+<path class="logo-eyes" d="M20 34 l 5 5 M25 34 l -5 5 M39 34 l 5 5 M44 34 l -5 5" stroke="#e0242f" stroke-width="2.6"></path>
+<path class="crown-drip" d="M19 47 c 1 5 -1 8 0 12 M43 48 c 0 3 1 5 0 8" stroke="#e0242f" stroke-width="2.4"></path>
+<path d="M14 26 l 3 3 M50 26 l -3 3 M30 22 l 4 0" stroke="#5a1218" stroke-width="1.8"></path>
 </svg>

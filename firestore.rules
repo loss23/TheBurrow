@@ -1,5 +1,5 @@
 rules_version = '2';
-// The Burrow: browsers only READ. Every write (listings, orders, purchases, drops, payouts)
+// RichGXTH: browsers only READ. Every write (listings, orders, purchases, drops, payouts)
 // goes through the Cloudflare Worker, which uses a service account and bypasses these rules.
 service cloud.firestore {
   match /databases/{database}/documents {

@@ -1,4 +1,4 @@
-// Firebase web app config for The Burrow (project theburrow-e693a), from
+// Firebase web app config for RichGXTH (project theburrow-e693a), from
 // Firebase console → Project settings → Your apps → Web app. They are meant to be public:
 // access is controlled by firestore.rules and Firebase Auth.
 // Clear apiKey to run the site in preview mode (no sign-in, no listings).

@@ -1,4 +1,4 @@
-// The Burrow's API for Cloudflare Workers (worker.js is the entry point).
+// RichGXTH's API for Cloudflare Workers (worker.js is the entry point).
 //   POST /api/<action>          JSON body, header "Authorization: Bearer <Firebase ID token>"
 //   POST /api/upload?kind=...   raw file body (image | preview | file), same sign-in header
 //   GET  /media/pub/...         public pictures and audio previews (from R2)

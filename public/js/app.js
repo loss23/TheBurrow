@@ -1,4 +1,4 @@
-// The Burrow web app: router, shop, cart, library, seller desk and drops.
+// RichGXTH web app: router, shop, cart, library, seller desk and drops.
 import { api, call, upload, shrinkImage, mediaUrl, configured } from './api.js';
 import { money, DIGITAL } from './logic.js';
 import { nightdriveUrl } from '../firebase-config.js';
@@ -30,7 +30,7 @@ const cart = {
     const same = items.find(i => i.id === l.id && i.size === size);
     if (same && DIGITAL.has(l.type)) { toast('That’s already in your cart.'); return; }
     if (same) same.qty = Math.min(20, same.qty + qty);
-    else items.push({ id: l.id, size, qty, title: l.title, price: priceFor(l, size), type: l.type, imageKey: l.imageKey || null, seller: l.official ? 'official' : l.sellerId, sellerName: l.official ? 'The Burrow' : l.sellerName });
+    else items.push({ id: l.id, size, qty, title: l.title, price: priceFor(l, size), type: l.type, imageKey: l.imageKey || null, seller: l.official ? 'official' : l.sellerId, sellerName: l.official ? 'RichGXTH' : l.sellerName });
     cart.set(items); toast(`Added “${l.title}” to your cart.`);
     const c = $('#cartCount'); c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump');
   },
@@ -123,13 +123,13 @@ async function home(section) {
     <header class="hero" id="top">
       <div class="hero-text">
         <div class="eyebrow"><img src="art/all-seeing-eye.png" alt="" decoding="async"><a class="tag" href="#/drops">NEXT DROP — see what’s coming</a></div>
-        <h1 class="title rough"><span style="transform: rotate(-9deg) translateY(-14px); font-size: 0.45em; border: 3px solid var(--ink); border-radius: 40% 55% 45% 60%; padding: 0 12px; margin-right: 14px">the</span><span style="transform: rotate(-3deg)">Bur</span><span class="accent" style="transform: rotate(4deg) translateY(10px)">row</span></h1>
+        <h1 class="title rough"><span style="transform: rotate(-4deg)">Rich</span><span class="accent" style="transform: rotate(3deg) translateY(8px)">GXTH</span></h1>
         <p style="margin: 0; max-width: 520px; font-size: 24px" class="dim">merch, beats &amp; songs from the underground, dug up straight from the grave. shows booked through Nightdrive.</p>
         <div style="display: flex; flex-wrap: wrap; gap: 16px"><a href="#/merch" class="btn red">Shop the drop</a><a href="#/beats" class="btn">Browse beats</a></div>
       </div>
       <div class="hero-art">${bunny}<img class="sticker" src="art/explicit-sticker.png" alt="" decoding="async"></div>
     </header>`)
-    + `<div class="keyband" aria-hidden="true"></div><div class="ticker" aria-hidden="true"><span>${'✕ THE BURROW ✕ MERCH ✕ BEATS ✕ SONGS ✕ SHOWS '.repeat(8)}</span></div><div class="keyband" aria-hidden="true" style="animation-direction: reverse"></div>`
+    + `<div class="keyband" aria-hidden="true"></div><div class="ticker" aria-hidden="true"><span>${'✕ RICHGXTH ✕ MERCH ✕ BEATS ✕ SONGS ✕ SHOWS '.repeat(8)}</span></div><div class="keyband" aria-hidden="true" style="animation-direction: reverse"></div>`
     + wrap(`
     <section class="block" id="merch"><div class="sechead"><div><h2 class="rough" style="transform: rotate(-2deg)">Merch</h2><svg aria-hidden="true" width="220" height="18" viewBox="0 0 220 18" fill="none"><path d="M4 12 C 40 2, 80 16, 120 8 S 190 4, 216 12" stroke="#e0242f" stroke-width="4" stroke-linecap="round"></path></svg></div>
       <div class="chips" role="group" aria-label="Filter merch">${[['all', 'All'], ['official', 'Official drops'], ['community', 'Community']].map(([k, t]) => `<button type="button" class="btn small${filter === k ? ' on' : ''}" data-filter="${k}" aria-pressed="${filter === k}">${t}</button>`).join('')}</div></div>
@@ -141,7 +141,7 @@ async function home(section) {
       <div class="panel" style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px"><p class="hd" style="margin: 0; font-size: 26px">catch the next show in person</p><a href="${esc(nightdriveUrl)}" class="btn" target="_blank" rel="noopener">See shows on Nightdrive</a></div></section>
     <section class="block" style="padding-bottom: 40px"><div class="cta">${[['bill', 4, 140, 7, 0], ['coin', 18, 50, 5, -2], ['bill', 34, 120, 9, -4], ['coin', 52, 40, 6, -1], ['bill', 66, 150, 8, -6], ['coin', 82, 56, 5, -3], ['bill', 90, 110, 10, -7]].map(([f, x, w, d, dl]) => `<img class="cash" src="art/${f}.png" alt="" loading="lazy" style="left: ${x}%; width: ${w}px; animation-duration: ${d}s; animation-delay: ${dl}s">`).join('')}
       <div style="flex: 1 1 520px; min-width: 0"><h2 class="salt rough" style="margin: 0 0 12px; font-size: 40px; line-height: 1.3">sell your beats &amp; merch here</h2>
-      <p style="margin: 0; max-width: 620px; font-size: 22px" class="dim">list your stuff, get paid out through Stripe. the platform keeps a 5% fee on community beats, songs &amp; merch — official Burrow drops are fee-free.</p></div>
+      <p style="margin: 0; max-width: 620px; font-size: 22px" class="dim">list your stuff, get paid out through Stripe. the platform keeps a 5% fee on community beats, songs &amp; merch — official RichGXTH drops are fee-free.</p></div>
       <a href="#/sell" class="btn red" style="font-size: 22px; min-height: 56px; padding: 0 30px">Start selling</a></div></section>`);
   if (section) requestAnimationFrame(() => document.getElementById(section)?.scrollIntoView());
   view.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => { filter = b.dataset.filter; home('merch'); });
@@ -311,7 +311,7 @@ const ago = t => { if (!t) return 'never'; const m = Math.round((Date.now() - t)
 function shopPanel(me, official) {
   const box = $(official ? '#officialShopPanel' : '#shopPanel');
   const shop = official ? me.officialShop : me.shopify;
-  const title = official ? 'Admin: The Burrow’s Shopify store' : 'Shopify store';
+  const title = official ? 'Admin: RichGXTH’s Shopify store' : 'Shopify store';
   const after = async r => { toast(`Connected ${r.shopName}. Imported ${r.synced} merch item${r.synced === 1 ? '' : 's'}.`); await api.refreshProfile(); sell(); };
   if (shop) {
     box.innerHTML = `<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between">
@@ -333,7 +333,7 @@ function shopPanel(me, official) {
       await api.refreshProfile(); sell();
     });
     box.querySelector('[data-disc]').onclick = e => {
-      if (!confirm(official ? 'Disconnect The Burrow’s store? Official items come down until you reconnect.' : 'Disconnect your store? Everything you sell comes down until you reconnect.')) return;
+      if (!confirm(official ? 'Disconnect RichGXTH’s store? Official items come down until you reconnect.' : 'Disconnect your store? Everything you sell comes down until you reconnect.')) return;
       busy(e.currentTarget, async () => { await call('disconnectShopify', { official }); toast('Disconnected.'); await api.refreshProfile(); sell(); });
     };
     const af = box.querySelector('[data-autoform]');
@@ -379,7 +379,7 @@ function listingForm(me, l) {
     <label>${type === 'merch' ? 'Photo' : 'Cover art'} <span class="dim" style="font-size: 15px">${l?.imageKey ? '(uploaded, pick a new one to replace)' : 'jpg, png or webp'}</span><input name="image" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label>
     <label class="f-digital">Preview (mp3, plays on the site) <span class="dim" style="font-size: 15px">${l?.previewKey ? '(uploaded)' : 'required'}</span><input name="preview" type="file" accept="audio/*"></label>
     <label class="f-digital">Full file buyers download <span class="dim" style="font-size: 15px">${l ? '(uploaded)' : 'wav, mp3 or zip, max 95 MB'}</span><input name="file" type="file" accept="audio/*,.zip,application/zip"></label>
-    ${me.isAdmin ? `<label class="check full"><input type="checkbox" name="official" ${l?.official ? 'checked' : ''}> Official Burrow drop (sold by the platform, no fee)</label>` : ''}
+    ${me.isAdmin ? `<label class="check full"><input type="checkbox" name="official" ${l?.official ? 'checked' : ''}> Official RichGXTH drop (sold by the platform, no fee)</label>` : ''}
     <label class="check full"><input type="checkbox" name="listed" ${l?.listed === false ? '' : 'checked'}> Show it in the shop</label>
     <div class="full" id="upProg" hidden><p class="dim" style="margin: 0 0 6px" id="upLabel"></p><div class="progress"><i></i></div></div>
     <div class="full" style="display: flex; flex-wrap: wrap; gap: 12px"><button class="btn red">${l ? 'Save changes' : 'Post it'}</button>${l ? '<button type="button" class="btn" id="cancelEdit">Cancel</button>' : ''}</div>
@@ -605,7 +605,7 @@ async function route() {
       }
       const { renderDrops } = await import('./drops.js');
       if (!location.hash.startsWith('#/drops')) return;
-      cleanup = renderDrops(view, api); document.title = 'Upcoming drops — The Burrow'; return;
+      cleanup = renderDrops(view, api); document.title = 'Upcoming drops — RichGXTH'; return;
     }
     case 'item': await item(parts[1]); break;
     case 'cart': cartView(); break;
@@ -614,7 +614,7 @@ async function route() {
     case 'merch': case 'beats': case 'songs': case 'shows': await home(parts[0]); break;
     default: await home();
   }
-  document.title = 'The Burrow — merch, beats & songs from the underground';
+  document.title = 'RichGXTH — merch, beats & songs from the underground';
 }
 let a11yMoved = false;
 window.addEventListener('hashchange', route);

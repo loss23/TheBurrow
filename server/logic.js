@@ -7,7 +7,7 @@ export const DIGITAL = new Set(['beat', 'song']);
 export const MIN_PRICE = 100;            // $1.00
 export const MAX_PRICE = 1_000_000;      // $10,000.00
 
-// Official Burrow drops are sold by the platform itself, so no fee is taken.
+// Official RichGXTH drops are sold by the platform itself, so no fee is taken.
 export const feeFor = (total, official) => official ? 0 : Math.round(total * PLATFORM_FEE_RATE);
 
 export const money = cents => '$' + (Number(cents || 0) / 100).toFixed(2);
@@ -84,7 +84,7 @@ export function quote(items, listings, purchased = new Set()) {
     lines, total,
     official: !!first.official,
     sellerId: first.official ? null : first.sellerId,
-    sellerName: first.official ? 'The Burrow' : first.sellerName || '',
+    sellerName: first.official ? 'RichGXTH' : first.sellerName || '',
     shipping: lines.some(x => x.type === 'merch'),
     fee: feeFor(total, first.official),
   };
@@ -154,7 +154,7 @@ export function checkVariantMap(m) {
   return Object.keys(out).length ? out : null;
 }
 
-// Stripe address + Burrow order -> Shopify orderCreate input.
+// Stripe address + RichGXTH order -> Shopify orderCreate input.
 export function shopifyOrderInput(order, variantFor) {
   const usd = n => ({ shopMoney: { amount: (n / 100).toFixed(2), currencyCode: 'USD' } });
   const [firstName, ...rest] = String(order.shipping?.name || order.buyerName || '').trim().split(/\s+/);
@@ -166,13 +166,13 @@ export function shopifyOrderInput(order, variantFor) {
       return variantId ? { ...base, variantId } : { ...base, title: l.size ? `${l.title} (${l.size})` : l.title };
     }),
     financialStatus: 'PAID',
-    transactions: [{ kind: 'SALE', status: 'SUCCESS', gateway: 'The Burrow (Stripe)', amountSet: usd(order.total) }],
+    transactions: [{ kind: 'SALE', status: 'SUCCESS', gateway: 'RichGXTH (Stripe)', amountSet: usd(order.total) }],
     currency: 'USD',
     email: order.buyerEmail || undefined,
-    tags: ['The Burrow'],
-    sourceName: 'The Burrow',
+    tags: ['RichGXTH'],
+    sourceName: 'RichGXTH',
     sourceIdentifier: order.id,
-    note: `Sold on The Burrow (order ${order.id}). Paid by card through Stripe; payout comes from Stripe, not Shopify Payments.`,
+    note: `Sold on RichGXTH (order ${order.id}). Paid by card through Stripe; payout comes from Stripe, not Shopify Payments.`,
   };
   if (order.needsShipping && order.shipping) {
     input.shippingAddress = {
@@ -184,7 +184,7 @@ export function shopifyOrderInput(order, variantFor) {
   return input;
 }
 
-// A Shopify product (Admin API shape) -> the fields of a Burrow merch listing.
+// A Shopify product (Admin API shape) -> the fields of a RichGXTH merch listing.
 export const DIGITAL_TAGS = ['beat', 'song'];
 export function digitalKind(p) {
   const tags = (p.tags || []).map(t => String(t).toLowerCase());

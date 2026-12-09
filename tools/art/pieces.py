@@ -1,4 +1,4 @@
-# Original hand-drawn style artwork for The Burrow, as SVG. render.py turns each into a transparent PNG.
+# Original hand-drawn style artwork for RichGXTH, as SVG. render.py turns each into a transparent PNG.
 BONE, STONE, STONE2, STONE3, RED, DARK, PAPER, INK = '#e9e1d6', '#8d8682', '#625b57', '#3b3533', '#e0242f', '#0b0707', '#d9c8ac', '#1d0f0a'
 CASH, CASH2 = '#7d8a66', '#4f5a3f'
 
@@ -115,7 +115,7 @@ def bill(w=360, h=160, rot=0, tx=0, ty=0):
 <path d="M{w/2-12} {h/2-6} l 8 8 M{w/2-4} {h/2-6} l -8 8 M{w/2+4} {h/2-6} l 8 8 M{w/2+12} {h/2-6} l -8 8" stroke="{RED}" stroke-width="3"/>
 <text x="34" y="50" font-family="Georgia, serif" font-size="30" font-weight="bold" fill="{CASH2}">100</text>
 <text x="{w-34}" y="{h-26}" text-anchor="end" font-family="Georgia, serif" font-size="30" font-weight="bold" fill="{CASH2}">100</text>
-<text x="{w/2}" y="34" text-anchor="middle" font-family="Georgia, serif" font-size="14" letter-spacing="3" fill="{CASH2}">THE BURROW RESERVE NOTE</text>
+<text x="{w/2}" y="34" text-anchor="middle" font-family="Georgia, serif" font-size="14" letter-spacing="3" fill="{CASH2}">RICHGXTH RESERVE NOTE</text>
 <text x="{w/2}" y="{h-20}" text-anchor="middle" font-family="Georgia, serif" font-size="12" letter-spacing="2" fill="{CASH2}">IN DIRT WE TRUST · NOT LEGAL TENDER</text>
 <path d="M{w-120} 40 c 20 -10, 50 10, 70 -4" stroke="{RED}" stroke-width="3" fill="none"/></g>'''
 
@@ -128,7 +128,7 @@ P['dollar-tag'] = svg(220, 240, f'''<text x="110" y="200" text-anchor="middle" f
 
 # ---------- other underground culture ----------
 P['cassette'] = svg(340, 220, f'''<rect x="10" y="10" width="320" height="200" rx="14" fill="#1c1716" stroke="{BONE}" stroke-width="5"/>
-<rect x="36" y="30" width="268" height="100" rx="6" fill="{PAPER}"/><text x="56" y="62" font-family="'Comic Sans MS', cursive" font-size="24" fill="{INK}">burrow tape vol.1</text>
+<rect x="36" y="30" width="268" height="100" rx="6" fill="{PAPER}"/><text x="56" y="62" font-family="'Comic Sans MS', cursive" font-size="24" fill="{INK}">richgxth tape vol.1</text>
 <path d="M56 74 H 280 M56 96 H 250" stroke="{RED}" stroke-width="2"/>
 <rect x="80" y="104" width="180" height="46" rx="22" fill="#0b0707" stroke="{BONE}" stroke-width="3"/>
 <circle cx="112" cy="127" r="16" fill="{BONE}"/><circle cx="228" cy="127" r="16" fill="{BONE}"/>
@@ -140,7 +140,7 @@ P['cassette'] = svg(340, 220, f'''<rect x="10" y="10" width="320" height="200" r
 P['spray-can'] = svg(200, 380, f'''<rect x="50" y="90" width="100" height="270" rx="14" fill="#1c1716" stroke="{BONE}" stroke-width="5"/>
 <path d="M50 120 C 50 70, 150 70, 150 120" fill="#1c1716" stroke="{BONE}" stroke-width="5"/>
 <rect x="84" y="44" width="32" height="34" rx="4" fill="{BONE}"/><rect x="94" y="30" width="12" height="16" fill="{BONE}"/>
-<rect x="50" y="170" width="100" height="110" fill="{RED}"/><text x="100" y="236" text-anchor="middle" font-family="Impact, sans-serif" font-size="34" fill="#fff" transform="rotate(-8 100 230)">BURROW</text>
+<rect x="50" y="170" width="100" height="110" fill="{RED}"/><text x="100" y="236" text-anchor="middle" font-family="Impact, sans-serif" font-size="25" fill="#fff" transform="rotate(-8 100 230)">RICHGXTH</text>
 <g fill="{RED}" opacity="0.8"><circle cx="150" cy="30" r="4"/><circle cx="166" cy="20" r="3"/><circle cx="176" cy="38" r="5"/><circle cx="186" cy="14" r="2"/><circle cx="162" cy="46" r="2"/></g>
 <path d="M60 300 c 0 30, 0 40, 6 54" stroke="{RED}" stroke-width="5" fill="none"/>''')
 

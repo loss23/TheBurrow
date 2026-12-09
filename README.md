@@ -1,4 +1,6 @@
-# The Burrow
+# RichGXTH
+
+(The repo, Worker and Firebase project keep their original `theburrow` names so existing links, keys and payments keep working.)
 
 Merch, beats and songs from the underground. Fans buy, producers and artists sell, and upcoming drops wait in buried crates you dig down to.
 
@@ -6,7 +8,7 @@ Merch, beats and songs from the underground. Fans buy, producers and artists sel
 - **Cart and checkout:** Stripe Checkout, one seller per checkout. Merch asks for a shipping address.
 - **Library:** buyers download the beats and songs they own, and track merch orders.
 - **Sell:** anyone can sign in, connect Stripe payouts, upload previews, full files and pictures, and list items. Sellers see their sales and mark merch shipped.
-- **Fees:** the platform keeps **5%** of community sales, taken automatically by Stripe. **Official Burrow drops** are sold by the platform itself with no fee.
+- **Fees:** the platform keeps **5%** of community sales, taken automatically by Stripe. **Official RichGXTH drops** are sold by the platform itself with no fee.
 - **Drops:** admins announce upcoming drops. The Drops page is "The Dig": a carved countdown to the next drop at the surface, then you scroll down through five layers of earth (with a depth meter) and each drop is a buried crate that bursts open when you reach it. Click the dirt to dig holes and find loot.
 
 Everything runs on **free plans**: Firebase Spark (sign-in and database), Cloudflare Workers (site, API, payments) and Cloudflare R2 (files, free up to 10 GB). It uses the **same Stripe account as Nightdrive** (Stripe Connect, Express accounts where Stripe covers losses).
@@ -38,7 +40,7 @@ wrangler.toml          the Worker, its R2 bucket and settings
 
 **Files:** pictures and audio previews are public at `/media/pub/...`. Full beat and song files are kept private and are only handed out through a download link that expires after 10 minutes and is made only for the seller, an admin or someone who bought it.
 
-**Sharing Stripe with Nightdrive:** every Burrow checkout is tagged `app=burrow`, and seller accounts carry `burrow_uid` (not `uid`). Each app's webhook ignores the other app's events.
+**Sharing Stripe with Nightdrive:** every RichGXTH checkout is tagged `app=burrow`, and seller accounts carry `burrow_uid` (not `uid`). Each app's webhook ignores the other app's events.
 
 ---
 
