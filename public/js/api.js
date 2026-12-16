@@ -145,3 +145,7 @@ export const api = {
   async mySales() { return rows(await fb.getDocs(fb.query(fb.collection(fb.db, 'orders'), fb.where('sellerId', '==', current.uid)))).filter(o => o.status === 'paid').sort(newest); },
   async order(id) { const s = await fb.getDoc(fb.doc(fb.db, 'orders', id)); return s.exists() ? { id: s.id, ...s.data() } : null; },
 };
+
+// the community fee, for "you keep 85%" (public; no sign-in needed)
+let feesP;
+export const publicFees = () => feesP ||= fetch(`${API}/api/fees`).then(r => r.ok ? r.json() : {}).catch(() => ({}));

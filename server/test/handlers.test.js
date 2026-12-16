@@ -51,12 +51,14 @@ function setup() {
     return reply(400, { errors: [{ message: 'unexpected query' }] });
   };
   const h = makeHandlers({ db, stripe, FieldValue, appUrl: 'https://richgxth.test', adminEmails: 'boss@x.test', media, sign, fetch: shopFetch });
+  // the test seller is an approved account (applying and approval are tested on their own below)
+  db.put('users/sel', { seller: { status: 'approved', type: 'artist', position: 'Rapper', with: 'Independent' } });
   return { db, stripe, h, shop };
 }
 const SHOP = { domain: 'grave-goods.myshopify.com', token: 'shpat_goodtoken1234567890' };
 const LINK = { shopifyVariants: { '': 'gid://shopify/ProductVariant/31' }, shopifyTitle: 'Coffin Bounce' };
 const beat = { type: 'beat', title: 'Coffin Bounce', price: 3000, bpm: 140, musicKey: 'F#m', previewKey: 'pub/sel/a.mp3', fileKey: 'priv/sel/a.wav', shopifyVariants: { '': 'gid://shopify/ProductVariant/31' } };
-const tee = { type: 'merch', title: 'Burrow Tee', price: 2500, sizes: 'S,M,L', stock: 2 };
+const tee = { type: 'merch', title: 'RichGXTH Tee', price: 2500, sizes: 'S,M,L', stock: 2 };
 
 test('fee is 15% on community items and 0 on official drops', () => {
   assert.equal(L.feeFor(3000, false), 450);
@@ -89,7 +91,7 @@ test('seller onboards, listing stays hidden until payouts are ready, then goes l
 test('Nightdrive account updates on the shared Stripe account are ignored', async () => {
   const { db, h } = setup();
   assert.equal(await h.handleEvent({ type: 'account.updated', data: { object: { id: 'acct_9', metadata: { uid: 'sel' } } } }), 'ignored');
-  assert.equal(db.read('users/sel'), undefined);
+  assert.equal(db.read('users/sel').stripeAccountId, undefined);
   assert.equal(await h.handleEvent({ type: 'checkout.session.completed', data: { object: { id: 'cs_x', payment_status: 'paid', metadata: { kind: 'merch', orderId: 'o1' } } } }), 'ignored');
 });
 
@@ -312,4 +314,77 @@ test('shopify simple setup: just the store address; merch imports, Stripe takes 
   // a price change in Shopify blocks checkout until the next sync
   t.shop.products[0].variants.nodes[0].price = '26.00';
   await assert.rejects(t.h.checkout(buyer, { items: [{ id: 'shp_sel_1', size: 'S' }] }), /price of “Grave Tee” changed/);
+});
+
+test('selling is for approved accounts: apply, review, approve, suspend', async () => {
+  const t = setup();
+  const newbie = { uid: 'new', name: 'Ghost', email: 'ghost@x.test', emailVerified: true };
+  // fans can do everything but sell
+  assert.equal((await t.h.me(newbie)).canSell, false);
+  await assert.rejects(t.h.connectOnboard(newbie), /Apply to sell first/);
+  await assert.rejects(t.h.connectShopify(newbie, { domain: 'grave-goods.myshopify.com' }), /Apply to sell first/);
+  await assert.rejects(t.h.saveListing(newbie, beat), /Apply to sell first/);
+  // applying
+  const app = { name: 'Ghost', type: 'producer', position: 'Producer', with: 'Grave Gang', links: 'soundcloud.com/ghost', about: 'dark trap', rights: true };
+  await assert.rejects(t.h.applySeller(newbie, { ...app, rights: false }), /rights/);
+  await assert.rejects(t.h.applySeller(newbie, { ...app, links: '' }), /at least one link/);
+  await assert.rejects(t.h.applySeller(newbie, { ...app, type: 'label' }), /artist, producer or merch brand/);
+  const m = await t.h.applySeller(newbie, app);
+  assert.equal(m.seller.status, 'pending');
+  assert.equal(m.canSell, false);
+  await assert.rejects(t.h.connectOnboard(newbie), /still being reviewed/);
+  // only admins review
+  await assert.rejects(t.h.sellerApplications(newbie, {}), /Admins only/);
+  await assert.rejects(t.h.reviewSeller(seller, { uid: 'new', action: 'approve' }), /Admins only/);
+  const q = await t.h.sellerApplications(admin, {});
+  assert.deepEqual(q.applications.map(a => [a.uid, a.with, a.links[0]]), [['new', 'Grave Gang', 'https://soundcloud.com/ghost']]);
+  // rejected, with a note; they can apply again
+  await t.h.reviewSeller(admin, { uid: 'new', action: 'reject', note: 'Add your music links' });
+  const r = await t.h.me(newbie);
+  assert.equal(r.seller.status, 'rejected');
+  assert.equal(r.seller.note, 'Add your music links');
+  await t.h.applySeller(newbie, { ...app, links: 'soundcloud.com/ghost, instagram.com/ghost' });
+  // approved, with a role change
+  const ok = await t.h.reviewSeller(admin, { uid: 'new', action: 'approve', position: 'Producer / Engineer' });
+  assert.equal(ok.status, 'approved');
+  const me = await t.h.me(newbie);
+  assert.equal(me.canSell, true);
+  assert.equal(me.seller.position, 'Producer / Engineer');
+  assert.equal(me.seller.with, 'Grave Gang');
+  assert.equal(me.displayName, 'Ghost');
+  assert.ok((await t.h.connectOnboard(newbie)).url);
+  // suspending takes their listings down; restoring puts them back
+  t.db.put('users/new', { ...t.db.read('users/new'), payoutsReady: true, shopify: { domain: 'x.myshopify.com' } });
+  t.db.put('listings/L1', { sellerId: 'new', listed: true, deleted: false, active: true, type: 'beat', title: 'x', price: 1000 });
+  await t.h.reviewSeller(admin, { uid: 'new', action: 'suspend', note: 'stolen beat reported' });
+  assert.equal(t.db.read('listings/L1').active, false);
+  await assert.rejects(t.h.saveListing(newbie, beat), /suspended/);
+  await assert.rejects(t.h.applySeller(newbie, app), /suspended/);
+  await t.h.reviewSeller(admin, { uid: 'new', action: 'restore' });
+  assert.equal(t.db.read('listings/L1').active, true);
+  // admins are approved as soon as they apply
+  assert.equal((await t.h.applySeller(admin, app)).seller.status, 'approved');
+});
+
+test('money settings: admin-only, checked, and used at checkout with the split recorded', async () => {
+  const t = setup();
+  assert.deepEqual(await t.h.loadSettings(), { communityFee: 0.15, ownerShareOfFee: 0.1, ownerOfficialRate: 0.1 });
+  assert.deepEqual(await t.h.publicSettings(), { communityFee: 0.15 });
+  await assert.rejects(t.h.saveSettings(seller, { communityFeePct: 1, ownerShareOfFeePct: 1, ownerOfficialRatePct: 1 }), /Admins only/);
+  await assert.rejects(t.h.saveSettings(admin, { communityFeePct: 60, ownerShareOfFeePct: 10, ownerOfficialRatePct: 10 }), /between 0% and 50%/);
+  await assert.rejects(t.h.saveSettings(admin, { communityFeePct: '', ownerShareOfFeePct: 10, ownerOfficialRatePct: 10 }), /needs a number/);
+  await t.h.saveSettings(admin, { communityFeePct: '20', ownerShareOfFeePct: '25%', ownerOfficialRatePct: 12.5 });
+  assert.deepEqual(await t.h.loadSettings(), { communityFee: 0.2, ownerShareOfFee: 0.25, ownerOfficialRate: 0.125 });
+  assert.equal((await t.h.me(admin)).settings.communityFee, 0.2);
+  assert.equal((await t.h.me(seller)).settings, undefined);
+  // a $30 beat: 20% fee = $6, owner gets 25% of it = $1.50, RichGXTH $4.50, seller $24
+  await t.h.connectShopify(seller, SHOP);
+  await t.h.connectOnboard(seller);
+  await t.h.syncAccount({ id: 'acct_1', details_submitted: true, charges_enabled: true, metadata: { richgxth_uid: 'sel' } });
+  const { id } = await t.h.saveListing(seller, beat);
+  const r = await t.h.checkout(buyer, { items: [{ id }] });
+  assert.equal(t.stripe.calls.sessions.at(-1).payment_intent_data.application_fee_amount, 600);
+  const o = t.db.read(`orders/${r.orderId}`);
+  assert.deepEqual(o.split, { fee: 600, seller: 2400, owner: 150, richgxth: 450 });
+  assert.equal(o.rates.communityFee, 0.2);
 });

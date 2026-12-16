@@ -1,14 +1,96 @@
 // Rules shared by the Worker and the website: fees, listing checks, cart quotes.
 // Prices are whole cents (USD).
 
-export const PLATFORM_FEE_RATE = 0.15;   // 15% on community beats, songs and merch
+export const PLATFORM_FEE_RATE = 0.15;   // default: 15% on community beats, songs and merch (admin can change it)
 export const TYPES = ['merch', 'beat', 'song'];
 export const DIGITAL = new Set(['beat', 'song']);
 export const MIN_PRICE = 100;            // $1.00
 export const MAX_PRICE = 1_000_000;      // $10,000.00
 
 // Official RichGXTH drops are sold by the platform itself, so no fee is taken.
-export const feeFor = (total, official) => official ? 0 : Math.round(total * PLATFORM_FEE_RATE);
+export const feeFor = (total, official, rate = PLATFORM_FEE_RATE) => official ? 0 : Math.round(total * rate);
+
+// ---------- money settings (admin page) ----------
+// communityFee: share of each community sale the platform keeps
+// ownerShareOfFee: the site owner's share of that fee (RichGXTH gets the rest of the fee)
+// ownerOfficialRate: the owner's share of RichGXTH's own (official) sales
+export const DEFAULT_SETTINGS = { communityFee: 0.15, ownerShareOfFee: 0.10, ownerOfficialRate: 0.10 };
+export const SETTINGS_LIMITS = { communityFee: [0, 0.5], ownerShareOfFee: [0, 1], ownerOfficialRate: [0, 0.5] };
+
+export function settingsFrom(doc = {}) {
+  const out = { ...DEFAULT_SETTINGS };
+  for (const [k, [lo, hi]] of Object.entries(SETTINGS_LIMITS)) {
+    const v = Number(doc?.[k]);
+    if (Number.isFinite(v) && v >= lo && v <= hi) out[k] = v;
+  }
+  return out;
+}
+
+// the admin form sends whole percentages, like { communityFeePct: 15 }
+export function checkSettings(d = {}) {
+  const names = { communityFee: 'The community fee', ownerShareOfFee: 'Your share of the fee', ownerOfficialRate: 'Your share of RichGXTH sales' };
+  const out = {};
+  for (const [k, [lo, hi]] of Object.entries(SETTINGS_LIMITS)) {
+    const raw = d[k + 'Pct'];
+    const pct = Number(String(raw ?? '').replace('%', '').trim());
+    if (raw === '' || raw == null || !Number.isFinite(pct)) return { error: `${names[k]} needs a number.` };
+    if (pct < lo * 100 || pct > hi * 100) return { error: `${names[k]} must be between ${lo * 100}% and ${hi * 100}%.` };
+    out[k] = Math.round(pct * 100) / 10000; // keeps up to two decimals of a percent
+  }
+  return { settings: out };
+}
+
+// Who gets what from a sale, in cents. Community: the seller keeps total - fee, and the fee is split
+// between the owner and RichGXTH. Official: RichGXTH keeps the sale minus the owner's share.
+export function splitFor(total, official, settings = DEFAULT_SETTINGS) {
+  const s = settingsFrom(settings);
+  if (official) {
+    const owner = Math.round(total * s.ownerOfficialRate);
+    return { fee: 0, seller: 0, owner, richgxth: total - owner };
+  }
+  const fee = Math.round(total * s.communityFee);
+  const owner = Math.round(fee * s.ownerShareOfFee);
+  return { fee, seller: total - fee, owner, richgxth: fee - owner };
+}
+
+// ---------- seller applications ----------
+export const SELLER_TYPES = { artist: 'Artist', producer: 'Producer', brand: 'Merch brand' };
+export const POSITIONS = ['Rapper', 'Singer', 'Producer', 'DJ', 'Engineer', 'Designer', 'Photographer', 'Videographer', 'Manager'];
+export const SELLER_STATUS = ['none', 'pending', 'approved', 'rejected', 'suspended'];
+
+export function checkApplication(d = {}) {
+  const name = clean(d.name, 40);
+  if (name.length < 2) return { error: 'Enter the name you go by.' };
+  const type = String(d.type || '');
+  if (!SELLER_TYPES[type]) return { error: 'Pick what you are: artist, producer or merch brand.' };
+  const position = clean(d.position, 40);
+  if (!position) return { error: 'Enter your position, like Rapper or Producer.' };
+  const withWho = clean(d.with, 60) || 'Independent';
+  const links = [];
+  for (const raw of (Array.isArray(d.links) ? d.links : String(d.links || '').split(/[\s,]+/)).slice(0, 6)) {
+    const t = String(raw || '').trim();
+    if (!t) continue;
+    let u;
+    try { u = new URL(/^https?:\/\//i.test(t) ? t : `https://${t}`); } catch { return { error: `“${t.slice(0, 40)}” isn’t a link.` }; }
+    if (!/^https?:$/.test(u.protocol) || !u.hostname.includes('.')) return { error: `“${t.slice(0, 40)}” isn’t a link.` };
+    if (u.href.length > 200) return { error: 'One of your links is too long.' };
+    if (!links.includes(u.href)) links.push(u.href);
+  }
+  if (!links.length) return { error: 'Add at least one link to your music, socials or store, so we can see your work.' };
+  if (links.length > 3) return { error: 'Add up to 3 links.' };
+  const about = clean(d.about, 600);
+  if (d.rights !== true) return { error: 'Confirm that you own or have the rights to everything you’ll sell.' };
+  return { application: { name, type, position, with: withWho, links, about } };
+}
+
+// what a seller can change about their role from the admin page
+export function checkRole(d = {}) {
+  const out = {};
+  if (d.type !== undefined) { if (!SELLER_TYPES[d.type]) return { error: 'Pick artist, producer or merch brand.' }; out.type = d.type; }
+  if (d.position !== undefined) { const p = clean(d.position, 40); if (!p) return { error: 'Enter a position.' }; out.position = p; }
+  if (d.with !== undefined) out.with = clean(d.with, 60) || 'Independent';
+  return { role: out };
+}
 
 export const money = cents => '$' + (Number(cents || 0) / 100).toFixed(2);
 
@@ -46,7 +128,7 @@ export function checkListing(d = {}) {
 
 // Prices a cart against the stored listings. Every item must come from the same seller
 // (one Stripe Checkout per seller). purchased = Set of listing ids the buyer already owns.
-export function quote(items, listings, purchased = new Set()) {
+export function quote(items, listings, purchased = new Set(), settings = DEFAULT_SETTINGS) {
   const lines = [];
   let seller = null;
   for (const it of Array.isArray(items) ? items.slice(0, 30) : []) {
@@ -86,7 +168,7 @@ export function quote(items, listings, purchased = new Set()) {
     sellerId: first.official ? null : first.sellerId,
     sellerName: first.official ? 'RichGXTH' : first.sellerName || '',
     shipping: lines.some(x => x.type === 'merch'),
-    fee: feeFor(total, first.official),
+    ...(() => { const sp = splitFor(total, !!first.official, settings); return { fee: sp.fee, split: sp }; })(),
   };
 }
 

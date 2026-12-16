@@ -444,3 +444,15 @@ section.block + section.block::before { content: ''; display: block; height: 36p
 }
 /* sold-out stamp stays readable over photos and placeholders */
 .soldout { inset: 50% -6% auto -6%; margin-top: -0.7em; padding: 2px 0; background: rgba(8, 4, 4, 0.82); border-top: 2px solid var(--accent); border-bottom: 2px solid var(--accent); z-index: 1; }
+
+/* admin: seller review and money settings */
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.tabs .btn { text-transform: capitalize; }
+.app-card { border: 2px dashed var(--line); border-radius: 10px 4px 12px 6px; padding: 14px 16px; background: rgba(10, 5, 5, 0.55); }
+.app-card input[name="note"] { min-height: 40px; }
+.split-example { border-left: 3px solid var(--accent); padding: 8px 14px; background: rgba(224, 36, 47, 0.07); font-size: 17px; }
+.form .check { grid-column: 1 / -1; }
+@media (max-width: 640px) {
+  .tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .tabs .btn { width: auto; min-width: 0; padding: 0 4px; font-size: 14px; }
+}

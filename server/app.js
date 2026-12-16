@@ -15,6 +15,10 @@ import { makeStripe, verifyWebhook } from './lib/stripe-lite.js';
 
 const ACTIONS = {
   me: (h, u) => h.me(u),
+  applySeller: (h, u, d) => h.applySeller(u, d),
+  sellerApplications: (h, u, d) => h.sellerApplications(u, d),
+  reviewSeller: (h, u, d) => h.reviewSeller(u, d),
+  saveSettings: (h, u, d) => h.saveSettings(u, d),
   saveProfile: (h, u, d) => h.saveProfile(u, d),
   connectOnboard: (h, u) => h.connectOnboard(u),
   payoutStatus: (h, u) => h.payoutStatus(u),
@@ -124,6 +128,11 @@ export async function handleRequest(req, env, deps) {
 
   let app;
   const getApp = () => app ||= setup(env, deps);
+
+  if (req.method === 'GET' && url.pathname === '/api/fees') {
+    try { return json(await getApp().handlers.publicSettings(), 200, { ...cors, 'Cache-Control': 'public, max-age=60' }); }
+    catch { return json({ communityFee: null }, 200, cors); }
+  }
 
   if (req.method === 'GET' && url.pathname.startsWith('/dl/')) {
     if (!env.MEDIA) return new Response('File storage isn’t set up yet.', { status: 503 });

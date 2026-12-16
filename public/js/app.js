@@ -1,6 +1,6 @@
 // RichGXTH web app: router, shop, cart, library, seller desk and drops.
-import { api, call, upload, shrinkImage, mediaUrl, configured } from './api.js';
-import { money, DIGITAL } from './logic.js';
+import { api, call, upload, shrinkImage, mediaUrl, configured, publicFees } from './api.js';
+import { money, DIGITAL, SELLER_TYPES, POSITIONS, splitFor } from './logic.js';
 import { nightdriveUrl } from '../firebase-config.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -105,7 +105,7 @@ api.onAuth(u => {
   $('#libLink').hidden = !u;
   // re-draw signed-in pages only when the person actually changes (not on the first report at load)
   const uid = u?.uid || null;
-  if (lastUid !== undefined && uid !== lastUid && /^#\/(sell|library|cart)/.test(location.hash)) route();
+  if (lastUid !== undefined && uid !== lastUid && /^#\/(sell|library|cart|admin)/.test(location.hash)) route();
   lastUid = uid;
 });
 
@@ -141,9 +141,10 @@ async function home(section) {
       <div class="panel" style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px"><p class="hd" style="margin: 0; font-size: 26px">catch the next show in person</p><a href="${esc(nightdriveUrl)}" class="btn" target="_blank" rel="noopener">See shows on Nightdrive</a></div></section>
     <section class="block" style="padding-bottom: 40px"><div class="cta">${[['bill', 4, 140, 7, 0], ['coin', 18, 50, 5, -2], ['bill', 34, 120, 9, -4], ['coin', 52, 40, 6, -1], ['bill', 66, 150, 8, -6], ['coin', 82, 56, 5, -3], ['bill', 90, 110, 10, -7]].map(([f, x, w, d, dl]) => `<img class="cash" src="art/${f}.png" alt="" loading="lazy" style="left: ${x}%; width: ${w}px; animation-duration: ${d}s; animation-delay: ${dl}s">`).join('')}
       <div style="flex: 1 1 520px; min-width: 0"><h2 class="salt rough" style="margin: 0 0 12px; font-size: 40px; line-height: 1.3">sell your beats &amp; merch here</h2>
-      <p style="margin: 0; max-width: 620px; font-size: 22px" class="dim">list your stuff, get paid out through Stripe. the platform keeps a 15% fee on community beats, songs &amp; merch — official RichGXTH drops are fee-free.</p></div>
+      <p style="margin: 0; max-width: 620px; font-size: 22px" class="dim">list your stuff, get paid out through Stripe. the platform keeps a <span data-fee>15</span>% fee on community beats, songs &amp; merch. you’ll need to be approved to sell.</p></div>
       <a href="#/sell" class="btn red" style="font-size: 22px; min-height: 56px; padding: 0 30px">Start selling</a></div></section>`);
   if (section) requestAnimationFrame(() => document.getElementById(section)?.scrollIntoView());
+  showFees();
   view.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => { filter = b.dataset.filter; home('merch'); });
   let all = [];
   try { all = await api.listings(); } catch (e) { toast(e.message, true); }
@@ -281,8 +282,10 @@ async function sell() {
     $('#retrySell').onclick = () => sell();
     return;
   }
+  if (!me.canSell) { applyView(me); return; }
   view.innerHTML = wrap(`<section class="block">
-    <div class="sechead"><div><h2 class="rough">Sell</h2><p>list beats, songs and merch. you keep 85% of every community sale.</p></div></div>
+    <div class="sechead"><div><h2 class="rough">Sell</h2><p>list beats, songs and merch. you keep <span data-keep>85</span>% of every community sale.</p></div>
+      ${me.isAdmin ? '<a href="#/admin" class="btn red">Admin</a>' : ''}</div>
     <div class="stack" style="gap: 28px">
       <div class="panel"><form id="profileForm" style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end"><label style="flex: 1 1 260px">Name you sell under<input name="displayName" value="${esc(me.displayName)}" maxlength="40" required></label><button class="btn">Save name</button></form></div>
       <div class="panel" style="display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between">
@@ -292,18 +295,169 @@ async function sell() {
       <div class="panel"><h3 class="hd" style="margin: 0 0 16px; font-size: 26px" id="formTitle">New listing</h3><div id="listingForm"></div></div>
       <div><h3 class="hd" style="font-size: 30px; margin: 16px 0 4px">Your listings</h3><div id="mine"><p class="dim">digging…</p></div></div>
       <div><h3 class="hd" style="font-size: 30px; margin: 16px 0 4px">Sales</h3><div id="sales"></div></div>
-      ${me.isAdmin ? `<div class="panel" id="officialShopPanel"></div>
-        <div class="panel"><h3 class="hd" style="margin: 0 0 6px; font-size: 26px">Admin: upcoming drops</h3><p class="dim" style="margin: 0 0 14px">These show on the <a href="#/drops" class="accent">Drops</a> page with a countdown.</p><div id="dropAdmin"></div></div>
-        <div><h3 class="hd" style="font-size: 30px; margin: 16px 0 4px">Admin: official orders</h3><div id="officialSales"></div></div>` : ''}
     </div></section>`);
+  showFees();
   $('#profileForm').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { await call('saveProfile', { displayName: e.target.displayName.value }); await api.refreshProfile(); toast('Saved.'); }); };
   $('#payBtn').onclick = e => busy(e.currentTarget, async () => { location.href = (await call('connectOnboard')).url; });
   shopPanel(me, false);
-  if (me.isAdmin) shopPanel(me, true);
   listingForm(me, null);
   loadMine(me);
   loadSales('#sales', () => api.mySales());
-  if (me.isAdmin) { dropAdmin(); loadSales('#officialSales', async () => (await call('officialOrders')).orders); }
+}
+
+// fills in the live fee wherever the page mentions it
+async function showFees() {
+  const f = (await publicFees()).communityFee;
+  if (typeof f !== 'number') return;
+  const pct = n => String(Math.round(n * 10000) / 100);
+  view.querySelectorAll('[data-fee]').forEach(x => { x.textContent = pct(f); });
+  view.querySelectorAll('[data-keep]').forEach(x => { x.textContent = pct(1 - f); });
+}
+
+// ---------- applying to sell ----------
+function applyView(me) {
+  const st = me.seller?.status || 'none';
+  const head = `<div class="sechead"><div><h2 class="rough">Sell</h2><p>selling on RichGXTH is for approved artists, producers and merch brands.</p></div></div>`;
+  if (st === 'pending') {
+    view.innerHTML = wrap(`<section class="block">${head}<div class="panel" style="max-width: 760px">
+      <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap"><h3 class="hd" style="margin: 0; font-size: 28px">application in review</h3><span class="pill warn">pending</span></div>
+      <p style="font-size: 19px">You applied as <b>${esc(SELLER_TYPES[me.seller.type] || 'a seller')}</b> · ${esc(me.seller.position || '')} · ${esc(me.seller.with || 'Independent')}.</p>
+      <p class="dim">We look at every application by hand. Once you’re approved, this page turns into your seller desk, where you set up payouts, connect your Shopify store and list your stuff. You can still buy anything in the meantime.</p></div></section>`);
+    return;
+  }
+  if (st === 'suspended') {
+    view.innerHTML = wrap(`<section class="block">${head}<div class="panel" style="max-width: 760px">
+      <div style="display: flex; gap: 12px; align-items: center"><h3 class="hd" style="margin: 0; font-size: 28px">selling is paused</h3><span class="pill warn">suspended</span></div>
+      <p>Your listings are hidden and you can’t sell right now.${me.seller.note ? ` Reason: <b>${esc(me.seller.note)}</b>` : ''}</p>
+      <p class="dim">Contact RichGXTH if you think this is a mistake.</p></div></section>`);
+    return;
+  }
+  const s = me.seller || {};
+  view.innerHTML = wrap(`<section class="block">${head}
+    ${st === 'rejected' ? `<div class="panel" style="max-width: 760px; margin-bottom: 22px; border-color: var(--accent)"><h3 class="hd" style="margin: 0 0 6px; font-size: 24px">your last application wasn’t approved</h3>
+      ${s.note ? `<p style="margin: 0 0 6px">Note from RichGXTH: <b>${esc(s.note)}</b></p>` : ''}<p class="dim" style="margin: 0">You can update it and apply again below.</p></div>` : ''}
+    <div class="panel" style="max-width: 760px"><h3 class="hd" style="margin: 0 0 4px; font-size: 28px">apply to sell</h3>
+      <p class="dim" style="margin: 0 0 16px">Tell us who you are and show us your work. It takes a minute.</p>
+      <form class="form" id="applyForm">
+        <label>Name you go by<input name="name" value="${esc(me.displayName || '')}" maxlength="40" required></label>
+        <label>You are<select name="type" required>${Object.entries(SELLER_TYPES).map(([k, v]) => `<option value="${k}" ${s.type === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+        <label>Position<input name="position" list="positions" value="${esc(s.position || '')}" placeholder="Rapper, Producer, DJ…" maxlength="40" required></label>
+        <label>Who you’re with<input name="with" value="${esc(s.with && s.with !== 'Independent' ? s.with : '')}" placeholder="label or crew (blank = Independent)" maxlength="60"></label>
+        <label class="full">Links to your work (up to 3, one per line)<textarea name="links" rows="3" placeholder="soundcloud.com/you&#10;instagram.com/you" required></textarea></label>
+        <label class="full">About you (optional)<textarea name="about" rows="3" maxlength="600" placeholder="what you make, who you’ve worked with"></textarea></label>
+        <label class="full check"><input type="checkbox" name="rights" required> I own or have the rights to everything I’ll sell here.</label>
+        <div class="full"><button class="btn red">Send application</button></div>
+      </form>
+      <datalist id="positions">${POSITIONS.map(p => `<option value="${p}">`).join('')}</datalist></div></section>`);
+  const f = $('#applyForm');
+  f.onsubmit = e => {
+    e.preventDefault();
+    busy(e.submitter, async () => {
+      const r = await call('applySeller', { name: f.name.value, type: f.type.value, position: f.position.value, with: f.with.value, links: f.links.value.split(/\n+/), about: f.about.value, rights: f.rights.checked });
+      await api.refreshProfile();
+      toast(r.seller.status === 'approved' ? 'You’re approved. Set up your desk.' : 'Application sent. We’ll review it soon.');
+      sell();
+    });
+  };
+}
+
+// ---------- admin ----------
+async function adminPage() {
+  if (!api.user) { view.innerHTML = needSignIn('use the admin page'); return; }
+  const me = api.profile || await api.refreshProfile();
+  if (!me?.isAdmin) { view.innerHTML = wrap(`<section class="block"><div class="empty"><p class="salt" style="font-size: 24px; color: var(--ink)">admins only</p><a href="#/" class="btn">Go home</a></div></section>`); return; }
+  view.innerHTML = wrap(`<section class="block">
+    <div class="sechead"><div><h2 class="rough">Admin</h2><p>sellers, money, the official store and drops.</p></div><a href="#/sell" class="btn">Seller desk</a></div>
+    <div class="stack" style="gap: 28px">
+      <div class="panel"><h3 class="hd" style="margin: 0 0 12px; font-size: 28px">Sellers</h3>
+        <div class="tabs" id="sellerTabs" role="tablist">${['pending', 'approved', 'rejected', 'suspended'].map((t, i) => `<button type="button" class="btn small ${i ? '' : 'red'}" data-tab="${t}" role="tab" aria-selected="${!i}">${t}</button>`).join('')}</div>
+        <div id="sellerList" style="margin-top: 16px"><p class="dim">digging…</p></div></div>
+      <div class="panel" id="moneyPanel"></div>
+      <div class="panel" id="officialShopPanel"></div>
+      <div class="panel"><h3 class="hd" style="margin: 0 0 6px; font-size: 26px">Upcoming drops</h3><p class="dim" style="margin: 0 0 14px">These show on the <a href="#/drops" class="accent">Drops</a> page with a countdown.</p><div id="dropAdmin"></div></div>
+      <div><h3 class="hd" style="font-size: 30px; margin: 16px 0 4px">Official orders</h3><div id="officialSales"></div></div>
+    </div></section>`);
+  const tabs = $('#sellerTabs');
+  const open = tab => {
+    tabs.querySelectorAll('[data-tab]').forEach(b => { const on = b.dataset.tab === tab; b.classList.toggle('red', on); b.setAttribute('aria-selected', String(on)); });
+    sellerList(tab);
+  };
+  tabs.onclick = e => { const b = e.target.closest('[data-tab]'); if (b) open(b.dataset.tab); };
+  open('pending');
+  moneyPanel(me.settings);
+  shopPanel(me, true);
+  dropAdmin();
+  loadSales('#officialSales', async () => (await call('officialOrders')).orders);
+}
+
+async function sellerList(status) {
+  const box = $('#sellerList');
+  let list;
+  try { list = (await call('sellerApplications', { status })).applications; }
+  catch (e) { box.innerHTML = `<p class="dim">${esc(e.message)}</p>`; return; }
+  if (!location.hash.startsWith('#/admin')) return;
+  if (!list.length) { box.innerHTML = `<p class="dim">${{ pending: 'No applications waiting.', approved: 'No approved sellers yet.', rejected: 'Nobody rejected.', suspended: 'Nobody suspended.' }[status]}</p>`; return; }
+  const when = t => t ? new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+  box.innerHTML = `<div class="stack" style="gap: 14px">${list.map(a => `<div class="app-card" data-uid="${esc(a.uid)}">
+    <div style="display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: baseline; justify-content: space-between">
+      <div><b class="hd" style="font-size: 24px">${esc(a.name)}</b> <span class="dim">${esc(SELLER_TYPES[a.type] || a.type)} · ${esc(a.position)} · ${a.with && a.with !== 'Independent' ? `with ${esc(a.with)}` : 'Independent'}</span></div>
+      <span class="dim" style="font-size: 15px">${esc(a.email)} · applied ${when(a.createdAt)}</span></div>
+    <p style="margin: 8px 0 4px; display: flex; flex-wrap: wrap; gap: 6px 14px">${(a.links || []).map(l => `<a href="${esc(l)}" target="_blank" rel="noopener noreferrer" class="accent">${esc(l.replace(/^https?:\/\/(www\.)?/, '').slice(0, 48))}</a>`).join('')}</p>
+    ${a.about ? `<p class="dim" style="margin: 4px 0">${esc(a.about)}</p>` : ''}
+    ${a.note ? `<p style="margin: 4px 0; font-size: 16px">Note: ${esc(a.note)}</p>` : ''}
+    ${status === 'approved' ? `<form class="form roleform" style="margin-top: 10px">
+        <label>Type<select name="type">${Object.entries(SELLER_TYPES).map(([k, v]) => `<option value="${k}" ${a.type === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+        <label>Position<input name="position" list="adminPositions" value="${esc(a.position)}" maxlength="40" required></label>
+        <label class="full">With<input name="with" value="${esc(a.with || 'Independent')}" maxlength="60"></label>
+        <div class="full" style="display: flex; flex-wrap: wrap; gap: 10px"><button class="btn small">Save role</button>
+          <input name="note" placeholder="reason, if suspending" maxlength="300" style="flex: 1 1 200px; min-width: 0"><button type="button" class="btn small" data-act="suspend">Suspend</button></div></form>`
+    : `<div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; align-items: center">
+        ${status === 'pending' ? `<button type="button" class="btn small red" data-act="approve">Approve</button><input name="note" placeholder="note if rejecting (they’ll see it)" maxlength="300" style="flex: 1 1 220px; min-width: 0"><button type="button" class="btn small" data-act="reject">Reject</button>` : ''}
+        ${status === 'rejected' ? `<button type="button" class="btn small red" data-act="approve">Approve</button>` : ''}
+        ${status === 'suspended' ? `<button type="button" class="btn small red" data-act="restore">Restore</button>` : ''}</div>`}
+  </div>`).join('')}</div><datalist id="adminPositions">${POSITIONS.map(p => `<option value="${p}">`).join('')}</datalist>`;
+  const done = { approve: 'Approved.', reject: 'Rejected.', suspend: 'Suspended. Their listings are hidden.', restore: 'Restored.', update: 'Role saved.' };
+  const act = (card, action, extra, btn) => busy(btn, async () => {
+    const note = card.querySelector('[name="note"]')?.value || '';
+    if (action === 'suspend' && !confirm('Suspend this seller? Their listings come down until you restore them.')) return;
+    await call('reviewSeller', { uid: card.dataset.uid, action, note, ...extra });
+    toast(done[action]);
+    sellerList(status);
+  });
+  box.querySelectorAll('.app-card').forEach(card => {
+    card.querySelectorAll('[data-act]').forEach(b => { b.onclick = () => act(card, b.dataset.act, {}, b); });
+    const rf = card.querySelector('.roleform');
+    if (rf) rf.onsubmit = e => { e.preventDefault(); act(card, 'update', { type: rf.type.value, position: rf.position.value, with: rf.with.value }, e.submitter); };
+  });
+}
+
+function moneyPanel(settings) {
+  const box = $('#moneyPanel');
+  const pct = n => Math.round(n * 10000) / 100;
+  box.innerHTML = `<h3 class="hd" style="margin: 0 0 4px; font-size: 28px">Money</h3>
+    <p class="dim" style="margin: 0 0 14px">Changes apply to new checkouts right away. Past orders keep the rates they were sold at.</p>
+    <form class="form" id="moneyForm">
+      <label>Community fee (%)<input name="communityFeePct" type="number" min="0" max="50" step="0.01" inputmode="decimal" value="${pct(settings.communityFee)}" required></label>
+      <label>Your cut of the fee (%)<input name="ownerShareOfFeePct" type="number" min="0" max="100" step="0.01" inputmode="decimal" value="${pct(settings.ownerShareOfFee)}" required></label>
+      <label>Your cut of RichGXTH sales (%)<input name="ownerOfficialRatePct" type="number" min="0" max="50" step="0.01" inputmode="decimal" value="${pct(settings.ownerOfficialRate)}" required></label>
+      <div class="full split-example" id="splitExample"></div>
+      <div class="full"><button class="btn red">Save money settings</button></div></form>`;
+  const f = $('#moneyForm');
+  const example = () => {
+    const s = { communityFee: Number(f.communityFeePct.value) / 100, ownerShareOfFee: Number(f.ownerShareOfFeePct.value) / 100, ownerOfficialRate: Number(f.ownerOfficialRatePct.value) / 100 };
+    const c = splitFor(10000, false, s), o = splitFor(10000, true, s);
+    $('#splitExample').innerHTML = `<p style="margin: 0"><b>$100 artist sale:</b> artist ${money(c.seller)} · you ${money(c.owner)} · RichGXTH ${money(c.richgxth)}</p>
+      <p style="margin: 4px 0 0"><b>$100 RichGXTH sale:</b> you ${money(o.owner)} · RichGXTH ${money(o.richgxth)}</p>`;
+  };
+  f.oninput = example; example();
+  f.onsubmit = e => {
+    e.preventDefault();
+    busy(e.submitter, async () => {
+      await call('saveSettings', { communityFeePct: f.communityFeePct.value, ownerShareOfFeePct: f.ownerShareOfFeePct.value, ownerOfficialRatePct: f.ownerOfficialRatePct.value });
+      await api.refreshProfile();
+      toast('Money settings saved.');
+    });
+  };
 }
 
 // ---------- Shopify connection (required: merch is imported from it, every sale is recorded in it) ----------
@@ -311,7 +465,7 @@ const ago = t => { if (!t) return 'never'; const m = Math.round((Date.now() - t)
 function shopPanel(me, official) {
   const box = $(official ? '#officialShopPanel' : '#shopPanel');
   const shop = official ? me.officialShop : me.shopify;
-  const title = official ? 'Admin: RichGXTH’s Shopify store' : 'Shopify store';
+  const title = official ? 'RichGXTH’s Shopify store' : 'Shopify store';
   const after = async r => { toast(`Connected ${r.shopName}. Imported ${r.synced} merch item${r.synced === 1 ? '' : 's'}.`); await api.refreshProfile(); sell(); };
   if (shop) {
     box.innerHTML = `<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between">
@@ -611,6 +765,7 @@ async function route() {
     case 'cart': cartView(); break;
     case 'library': await library(); break;
     case 'sell': await sell(); break;
+    case 'admin': await adminPage(); document.title = 'Admin — RichGXTH'; return;
     case 'merch': case 'beats': case 'songs': case 'shows': await home(parts[0]); break;
     default: await home();
   }

@@ -24,9 +24,85 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
   // ---------- account ----------
   async function me(user) {
     const u = await get(`users/${user.uid}`);
-    const out = { uid: user.uid, displayName: displayName(u, user), hasPayouts: !!u?.stripeAccountId, payoutsReady: !!u?.payoutsReady, isAdmin: isAdmin(user), shopify: u?.shopify || null };
-    if (out.isAdmin) out.officialShop = (await get('config/officialShop')) || null;
+    const out = { uid: user.uid, displayName: displayName(u, user), hasPayouts: !!u?.stripeAccountId, payoutsReady: !!u?.payoutsReady, isAdmin: isAdmin(user), shopify: u?.shopify || null,
+      seller: u?.seller || { status: 'none' }, canSell: isAdmin(user) || sellerOk(u) };
+    if (out.seller.status === 'rejected' || out.seller.status === 'suspended') out.seller.note = (await get(`applications/${user.uid}`))?.note || '';
+    if (out.isAdmin) {
+      out.officialShop = (await get('config/officialShop')) || null;
+      out.settings = await loadSettings();
+    }
     return out;
+  }
+
+  // ---------- selling is for approved accounts ----------
+  const sellerOk = u => u?.seller?.status === 'approved';
+  async function requireSeller(user) {
+    if (isAdmin(user)) return;
+    const st = (await get(`users/${user.uid}`))?.seller?.status || 'none';
+    if (st === 'approved') return;
+    fail('permission-denied', {
+      pending: 'Your seller application is still being reviewed.',
+      rejected: 'Your seller application wasn’t approved.',
+      suspended: 'Your selling account is suspended. Contact RichGXTH.',
+    }[st] || 'Apply to sell first. Selling on RichGXTH is for approved accounts.');
+  }
+
+  async function applySeller(user, data = {}) {
+    const c = L.checkApplication(data);
+    if (c.error) fail('invalid-argument', c.error);
+    const u = await get(`users/${user.uid}`);
+    const st = u?.seller?.status || 'none';
+    if (st === 'approved') fail('failed-precondition', 'You’re already approved to sell.');
+    if (st === 'suspended') fail('permission-denied', 'Your selling account is suspended. Contact RichGXTH.');
+    const a = c.application;
+    // admins approve themselves
+    const status = isAdmin(user) ? 'approved' : 'pending';
+    await db.doc(`applications/${user.uid}`).set({ ...a, uid: user.uid, email: user.email || '', status, note: '', createdAt: now(), reviewedAt: status === 'approved' ? now() : null, reviewedBy: status === 'approved' ? user.email : null });
+    await db.doc(`users/${user.uid}`).set({ seller: { status, type: a.type, position: a.position, with: a.with, ...(status === 'approved' ? { approvedAt: now() } : {}) }, displayName: u?.displayName || a.name, updatedAt: ts() }, { merge: true });
+    return me(user);
+  }
+
+  async function sellerApplications(user, data = {}) {
+    if (!isAdmin(user)) fail('permission-denied', 'Admins only.');
+    const status = L.SELLER_STATUS.includes(data.status) && data.status !== 'none' ? data.status : 'pending';
+    const r = await db.collection('applications').where('status', '==', status).get();
+    return { status, applications: r.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)) };
+  }
+
+  async function reviewSeller(user, data = {}) {
+    if (!isAdmin(user)) fail('permission-denied', 'Admins only.');
+    const uid = String(data.uid || '');
+    const app = uid && await get(`applications/${uid}`);
+    if (!app) fail('not-found', 'That application doesn’t exist.');
+    const r = L.checkRole(data);
+    if (r.error) fail('invalid-argument', r.error);
+    const action = String(data.action || '');
+    const to = { approve: 'approved', reject: 'rejected', suspend: 'suspended', restore: 'approved', update: app.status }[action];
+    if (!to) fail('invalid-argument', 'Unknown action.');
+    if (action === 'update' && app.status !== 'approved') fail('failed-precondition', 'Only approved sellers can have their role changed.');
+    const note = String(data.note || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 300);
+    const role = { type: app.type, position: app.position, with: app.with || 'Independent', ...r.role };
+    await db.doc(`applications/${uid}`).update({ ...role, status: to, note: action === 'update' ? (app.note || '') : note, reviewedAt: now(), reviewedBy: user.email || '' });
+    const u = await get(`users/${uid}`);
+    await db.doc(`users/${uid}`).set({ seller: { ...(u?.seller || {}), ...role, status: to, ...(to === 'approved' && !u?.seller?.approvedAt ? { approvedAt: now() } : {}) }, updatedAt: ts() }, { merge: true });
+    // their listings go live (or come down) with the decision
+    await refreshListings(['sellerId', '==', uid], { shop: !!u?.shopify, payoutsReady: !!u?.payoutsReady, approved: to === 'approved' });
+    return { uid, status: to, ...role };
+  }
+
+  // ---------- money settings ----------
+  async function loadSettings() { return L.settingsFrom(await get('config/fees')); }
+  async function saveSettings(user, data = {}) {
+    if (!isAdmin(user)) fail('permission-denied', 'Admins only.');
+    const c = L.checkSettings(data);
+    if (c.error) fail('invalid-argument', c.error);
+    await db.doc('config/fees').set({ ...c.settings, updatedAt: now(), updatedBy: user.email || '' });
+    return c.settings;
+  }
+  // what the public site shows ("you keep 85%")
+  async function publicSettings() {
+    const s = await loadSettings();
+    return { communityFee: s.communityFee };
   }
 
   // ---------- Shopify: everything sold links to a Shopify product ----------
@@ -35,7 +111,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
   // to a Shopify product by the seller; every paid sale is created as an order in that store.
   // A listing is live only when it's listed, not deleted, its store is connected and (for sellers)
   // payouts are ready.
-  const liveFor = (l, { shop, payoutsReady }) => !!(l.listed && !l.deleted && shop && (l.official || payoutsReady));
+  const liveFor = (l, { shop, payoutsReady, approved }) => !!(l.listed && !l.deleted && shop && (l.official || (payoutsReady && approved)));
   const SHOP_API = '2026-10';
 
   async function refreshListings(filter, state) {
@@ -157,7 +233,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     const official = owner === 'official';
     const products = await shopProducts(store);
     const seller = official ? null : await get(`users/${owner}`);
-    const state = { shop: true, payoutsReady: official || !!seller?.payoutsReady };
+    const state = { shop: true, payoutsReady: official || !!seller?.payoutsReady, approved: official || sellerOk(seller) };
     const prefix = `shp_${official ? 'official' : owner}_`;
     const seen = new Set();
     let synced = 0;
@@ -197,6 +273,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
   async function connectShopify(user, data = {}) {
     const official = !!data.official;
     if (official && !isAdmin(user)) fail('permission-denied', 'Only RichGXTH’s admins can connect the official store.');
+    if (!official) await requireSeller(user);
     const c = L.checkShopify(data);
     if (c.error) fail('invalid-argument', c.error);
     if (!c.shop.token && !c.shop.clientId) return connectStorefront(user, official, c.shop.domain);
@@ -220,7 +297,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
       await db.doc(`users/${user.uid}`).set({ shopify: info, shopifyConnected: true, updatedAt: ts() }, { merge: true });
       await db.doc(`usersPrivate/${user.uid}`).set({ shopify: cred }, { merge: true });
       const u = await get(`users/${user.uid}`);
-      await refreshListings(['sellerId', '==', user.uid], { shop: true, payoutsReady: !!u?.payoutsReady });
+      await refreshListings(['sellerId', '==', user.uid], { shop: true, payoutsReady: !!u?.payoutsReady, approved: sellerOk(u) });
     }
     const sync = await syncStore(official ? 'official' : user.uid);
     return { ...info, ...sync };
@@ -238,7 +315,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
       await db.doc(`users/${user.uid}`).set({ shopify: info, shopifyConnected: true, updatedAt: ts() }, { merge: true });
       await db.doc(`usersPrivate/${user.uid}`).set({ shopify: null }, { merge: true });
       const u = await get(`users/${user.uid}`);
-      await refreshListings(['sellerId', '==', user.uid], { shop: true, payoutsReady: !!u?.payoutsReady });
+      await refreshListings(['sellerId', '==', user.uid], { shop: true, payoutsReady: !!u?.payoutsReady, approved: sellerOk(u) });
     }
     const sync = await syncStore(official ? 'official' : user.uid);
     return { ...info, ...sync };
@@ -262,6 +339,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
   async function syncShopify(user, data = {}) {
     const official = !!data.official;
     if (official && !isAdmin(user)) fail('permission-denied', 'Admins only.');
+    if (!official) await requireSeller(user);
     if (!(await storeOf(official ? 'official' : user.uid))) fail('failed-precondition', 'Connect a Shopify store first.');
     return syncStore(official ? 'official' : user.uid);
   }
@@ -280,6 +358,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
   async function shopifyProducts(user, data = {}) {
     const official = !!data.official;
     if (official && !isAdmin(user)) fail('permission-denied', 'Admins only.');
+    if (!official) await requireSeller(user);
     const store = await storeOf(official ? 'official' : user.uid);
     if (!store) fail('failed-precondition', 'Connect a Shopify store first.');
     const products = await shopProducts(store);
@@ -348,7 +427,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     const listed = !!data.listed;
     const u = l.official ? null : await get(`users/${l.sellerId}`);
     const shop = l.official ? !!(await get('config/officialShop')) : !!u?.shopify;
-    const active = liveFor({ ...l, listed }, { shop, payoutsReady: !!u?.payoutsReady });
+    const active = liveFor({ ...l, listed }, { shop, payoutsReady: !!u?.payoutsReady, approved: sellerOk(u) });
     await db.doc(`listings/${l.id}`).update({ listed, active, updatedAt: ts() });
     return { listed, active };
   }
@@ -385,6 +464,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
 
   // ---------- payouts (Stripe Connect Express, Stripe covers losses) ----------
   async function connectOnboard(user) {
+    await requireSeller(user);
     const ref = db.doc(`users/${user.uid}`);
     let u = await get(`users/${user.uid}`);
     if (!u?.stripeAccountId) {
@@ -416,7 +496,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     await db.doc(`users/${uid}`).set({ stripeAccountId: acct.id, payoutsReady: ready, updatedAt: ts() }, { merge: true });
     // listings go live (or come down) with the payout account
     const u = await get(`users/${uid}`);
-    await refreshListings(['sellerId', '==', uid], { shop: !!u?.shopify, payoutsReady: ready });
+    await refreshListings(['sellerId', '==', uid], { shop: !!u?.shopify, payoutsReady: ready, approved: sellerOk(u) });
     return ready;
   }
 
@@ -442,6 +522,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     if (c.listing.type === 'merch') fail('invalid-argument', 'Merch comes straight from your Shopify store. Add it there and press Sync now.');
     const official = !!data.official;
     if (official && !isAdmin(user)) fail('permission-denied', 'Only RichGXTH’s admins can post official drops.');
+    if (!official) await requireSeller(user);
     const id = data.id ? String(data.id) : null;
     const old = id ? await get(`listings/${id}`) : null;
     if (id && !old) fail('not-found', 'That listing doesn’t exist.');
@@ -468,7 +549,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
       ...c.listing, official, imageKey, previewKey, listed, deleted: false, shopifyVariants: vm, shopifyTitle: String(data.shopifyTitle || old?.shopifyTitle || '').slice(0, 120),
       sellerId: owner,
       sellerName: official ? 'RichGXTH' : displayName(u, owner === user.uid ? user : {}),
-      active: liveFor({ listed, deleted: false, official }, { shop: true, payoutsReady: !!u?.payoutsReady }),
+      active: liveFor({ listed, deleted: false, official }, { shop: true, payoutsReady: !!u?.payoutsReady, approved: sellerOk(u) }),
       updatedAt: ts(),
     };
     const ref = id ? db.doc(`listings/${id}`) : db.collection('listings').doc();
@@ -498,7 +579,8 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
       listings[id] = l;
       if (L.DIGITAL.has(l.type) && await get(`purchases/${user.uid}_${id}`)) purchased.add(id);
     }
-    const q = L.quote(items, listings, purchased);
+    const settings = await loadSettings();
+    const q = L.quote(items, listings, purchased, settings);
     if (q.error) fail('failed-precondition', q.error);
     let account = null;
     if (!q.official) {
@@ -513,6 +595,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
       buyerId: user.uid, buyerName: user.name || '', buyerEmail: user.email || '',
       sellerId: q.sellerId, sellerName: q.sellerName, official: q.official,
       lines: q.lines, total: q.total, fee: q.fee, shipping: null, needsShipping: q.shipping,
+      split: q.split, rates: settings,
       status: 'pending', createdAt: ts(),
     });
     const meta = { app: 'richgxth', kind: 'richgxth', orderId: orderRef.id, uid: user.uid, m_no: '1' };
@@ -649,5 +732,5 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     return { ok: true };
   }
 
-  return { syncShopify, syncAll, shopifyProducts, pushToShopify, resendToShopify, setListed, connectShopify, disconnectShopify, saveDrop, deleteDrop, me, saveProfile, connectOnboard, payoutStatus, syncAccount, saveListing, deleteListing, checkout, handleEvent, markShipped, officialOrders, downloadLink, resolveDownload, isAdmin };
+  return { applySeller, sellerApplications, reviewSeller, saveSettings, publicSettings, loadSettings, syncShopify, syncAll, shopifyProducts, pushToShopify, resendToShopify, setListed, connectShopify, disconnectShopify, saveDrop, deleteDrop, me, saveProfile, connectOnboard, payoutStatus, syncAccount, saveListing, deleteListing, checkout, handleEvent, markShipped, officialOrders, downloadLink, resolveDownload, isAdmin };
 }
