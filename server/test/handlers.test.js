@@ -10,7 +10,7 @@ const seller = { uid: 'sel', name: 'Grave Digger', email: 'sel@x.test', emailVer
 const buyer = { uid: 'buy', name: 'Fan', email: 'fan@x.test', emailVerified: true };
 const admin = { uid: 'adm', name: 'Boss', email: 'boss@x.test', emailVerified: true };
 
-function setup() {
+function setup(opts = {}) {
   const db = makeDb(), stripe = makeStripe();
   const media = { head: async k => !k.includes('missing') };
   const sign = async t => 'sig' + t.length;
@@ -50,7 +50,7 @@ function setup() {
     if (query.includes('orderCreate')) { shop.orders.push(variables); return reply(200, { data: { orderCreate: { order: { id: 'gid://shopify/Order/9' + shop.orders.length, name: '#100' + shop.orders.length }, userErrors: [] } } }); }
     return reply(400, { errors: [{ message: 'unexpected query' }] });
   };
-  const h = makeHandlers({ db, stripe, FieldValue, appUrl: 'https://richgxth.test', adminEmails: 'boss@x.test', media, sign, fetch: shopFetch });
+  const h = makeHandlers({ db, stripe, FieldValue, appUrl: 'https://richgxth.test', adminEmails: 'boss@x.test', media, sign, fetch: shopFetch, ...opts });
   // the test seller is an approved account (applying and approval are tested on their own below)
   db.put('users/sel', { seller: { status: 'approved', type: 'artist', position: 'Rapper', with: 'Independent' } });
   return { db, stripe, h, shop };
@@ -387,4 +387,105 @@ test('money settings: admin-only, checked, and used at checkout with the split r
   const o = t.db.read(`orders/${r.orderId}`);
   assert.deepEqual(o.split, { fee: 600, seller: 2400, owner: 150, richgxth: 450 });
   assert.equal(o.rates.communityFee, 0.2);
+});
+
+test('profiles: handles, Top 8, themes, profile song, pictures and the public page', async () => {
+  const t = setup();
+  const fan = { uid: 'fan', name: 'Fan', email: 'fan@x.test', emailVerified: true };
+  await assert.rejects(t.h.saveMyProfile(seller, { handle: 'admin', name: 'x' }), /taken/);
+  await assert.rejects(t.h.saveMyProfile(seller, { handle: 'a', name: 'x' }), /3 to 24/);
+  await assert.rejects(t.h.saveMyProfile(seller, { handle: 'grave.kid', name: 'Grave Kid', theme: { accent: 'red; background:url(x)' } }), /color picker/);
+  const base = { handle: '@Grave.Kid', name: 'Grave Kid', headline: 'sad boy hours', mood: 'cold', bio: 'line one\n\n\n\nline two', links: 'soundcloud.com/gravekid', theme: { accent: '#ff2a8a', font: 'gothic', pattern: 'drips' } };
+  const r = await t.h.saveMyProfile(seller, base);
+  assert.equal(r.profile.handle, 'grave.kid');
+  assert.equal(r.profile.bio, 'line one\n\nline two');
+  assert.equal(t.db.read('handles/grave.kid').uid, 'sel');
+  // fans get profiles too; a taken handle is refused
+  await assert.rejects(t.h.saveMyProfile(fan, { handle: 'grave.kid', name: 'Fan' }), /taken/);
+  await t.h.saveMyProfile(fan, { handle: 'fanboy', name: 'Fan Boy' });
+  // Top 8 by handle; unknown handles are refused; changing a handle frees the old one
+  await assert.rejects(t.h.saveMyProfile(seller, { ...base, top8: 'fanboy nobodyhere' }), /no one called @nobodyhere/);
+  await t.h.saveMyProfile(seller, { ...base, handle: 'gravekid', top8: '@fanboy, @gravekid' });
+  assert.equal(t.db.read('handles/grave.kid'), undefined);
+  assert.deepEqual(t.db.read('profiles/sel').top8, ['fan']);
+  assert.deepEqual((await t.h.myProfile(seller)).profile.top8, ['fanboy']);
+  // profile song must be the seller's own beat or song
+  await assert.rejects(t.h.saveMyProfile(seller, { ...base, handle: 'gravekid', songId: 'nope' }), /own beats or songs/);
+  await t.h.connectShopify(seller, SHOP);
+  await t.h.connectOnboard(seller);
+  await t.h.syncAccount({ id: 'acct_1', details_submitted: true, charges_enabled: true, metadata: { richgxth_uid: 'sel' } });
+  const { id } = await t.h.saveListing(seller, beat);
+  assert.equal(t.db.read(`listings/${id}`).sellerHandle, 'gravekid');
+  assert.equal(t.db.read('listings/shp_sel_1').sellerHandle, 'gravekid');
+  await t.h.saveMyProfile(seller, { ...base, handle: 'gravekid', songId: id, top8: 'fanboy' });
+  // pictures
+  await assert.rejects(t.h.saveProfileImage(seller, { kind: 'avatar', dataUrl: 'data:text/html;base64,PGI+' }), /didn’t come through/);
+  await assert.rejects(t.h.saveProfileImage(seller, { kind: 'avatar', dataUrl: 'data:image/png;base64,' + 'A'.repeat(130000) }), /too big/);
+  await t.h.saveProfileImage(seller, { kind: 'avatar', dataUrl: 'data:image/png;base64,iVBORw0KGgo=' });
+  assert.deepEqual(await t.h.profileImage('sel', 'avatar'), { type: 'image/png', base64: 'iVBORw0KGgo=' });
+  assert.equal(await t.h.profileImage('sel', 'banner'), null);
+  // the public page
+  const pub = await t.h.publicProfile('@GraveKid');
+  assert.equal(pub.name, 'Grave Kid');
+  assert.equal(pub.seller.position, 'Rapper');
+  assert.equal(pub.song.id, id);
+  assert.ok(pub.avatarV);
+  assert.deepEqual(pub.top8.map(x => [x.handle, x.position]), [['fanboy', null]]);
+  assert.ok(pub.listings.some(l => l.id === id));
+  assert.equal(JSON.stringify(pub).includes('fileKey'), false);
+  assert.equal(JSON.stringify(pub).includes('stripeAccountId'), false);
+  assert.equal(await t.h.publicProfile('nobody'), null);
+  const fanPage = await t.h.publicProfile('fanboy');
+  assert.equal(fanPage.seller, null);
+  // me() carries the handle
+  assert.equal((await t.h.me(seller)).profile.handle, 'gravekid');
+});
+
+test('comment walls: post, slow down, turn off, delete by owner/writer/admin', async () => {
+  let clock = Date.parse('2026-12-16T12:00:00Z');
+  const t = setup({ now: () => clock });
+  const fan = { uid: 'fan', name: 'Fan', email: 'fan@x.test', emailVerified: true };
+  const other = { uid: 'oth', name: 'Other', email: 'o@x.test', emailVerified: true };
+  await t.h.saveMyProfile(seller, { handle: 'gravekid', name: 'Grave Kid' });
+  await t.h.saveMyProfile(fan, { handle: 'fanboy', name: 'Fan Boy' });
+  await assert.rejects(t.h.postComment(fan, { handle: 'gravekid', text: '   ' }), /Write something/);
+  await assert.rejects(t.h.postComment(fan, { handle: 'gravekid', text: 'x'.repeat(501) }), /500/);
+  await assert.rejects(t.h.postComment(fan, { handle: 'ghost', text: 'hi' }), /doesn’t exist/);
+  const c1 = await t.h.postComment(fan, { handle: 'gravekid', text: 'thanks for the add <3' });
+  assert.equal(c1.authorHandle, 'fanboy');
+  await assert.rejects(t.h.postComment(fan, { handle: 'gravekid', text: 'again' }), /Slow down/);
+  clock += 30e3;
+  const c2 = await t.h.postComment(other, { handle: 'gravekid', text: 'first!' });
+  assert.equal(c2.authorName, 'Other');
+  const page = await t.h.publicProfile('gravekid');
+  assert.deepEqual(page.comments.map(c => c.text), ['first!', 'thanks for the add <3']);
+  // only the owner, the writer or an admin can delete
+  await assert.rejects(t.h.deleteComment(other, { id: c1.id }), /Only the profile owner/);
+  await t.h.deleteComment(fan, { id: c1.id });
+  await t.h.deleteComment(seller, { id: c2.id });
+  assert.equal((await t.h.publicProfile('gravekid')).comments.length, 0);
+  // the owner can turn comments off
+  await t.h.saveMyProfile(seller, { handle: 'gravekid', name: 'Grave Kid', commentsOn: false });
+  clock += 30e3;
+  await assert.rejects(t.h.postComment(fan, { handle: 'gravekid', text: 'hello?' }), /turned off/);
+});
+
+test('stats: views, plays and sales by day, best sellers and conversion', async () => {
+  const clock = Date.parse('2026-12-16T12:00:00Z');
+  const t = setup({ now: () => clock });
+  await t.h.saveMyProfile(seller, { handle: 'gravekid', name: 'Grave Kid' });
+  assert.equal(await t.h.hit('sel', 'view'), true);
+  await t.h.hit('sel', 'view'); await t.h.hit('sel', 'play');
+  assert.equal(await t.h.hit('nobody', 'view'), false);
+  assert.equal(await t.h.hit('sel', 'hack'), false);
+  t.db.put('orders/o1', { sellerId: 'sel', status: 'paid', paidAt: clock - 3600e3, total: 3000, fee: 450, split: { seller: 2550 }, lines: [{ id: 'b1', title: 'Coffin Bounce', type: 'beat', qty: 1, price: 3000 }] });
+  t.db.put('orders/o2', { sellerId: 'sel', status: 'shipped', paidAt: clock - 3 * 864e5, total: 5000, fee: 750, lines: [{ id: 't1', title: 'Grave Tee', type: 'merch', qty: 2, price: 2500 }] });
+  t.db.put('orders/o3', { sellerId: 'sel', status: 'pending', createdAt: clock, total: 999, fee: 0, lines: [{ id: 'x', qty: 1, price: 999 }] });
+  t.db.put('orders/o4', { sellerId: 'other', status: 'paid', paidAt: clock, total: 100, fee: 0, lines: [] });
+  const s = await t.h.myStats(seller, { days: 7 });
+  assert.equal(s.series.length, 7);
+  assert.equal(s.series.at(-1).day, '2026-12-16');
+  assert.deepEqual([s.series.at(-1).views, s.series.at(-1).plays, s.series.at(-1).revenue], [2, 1, 2550]);
+  assert.deepEqual(s.period, { revenue: 2550 + 4250, units: 3, orders: 2, views: 2, plays: 1, conversion: 1 });
+  assert.deepEqual(s.best.map(b => [b.title, b.units]), [['Grave Tee', 2], ['Coffin Bounce', 1]]);
 });

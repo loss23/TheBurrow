@@ -1,6 +1,6 @@
 // RichGXTH web app: router, shop, cart, library, seller desk and drops.
-import { api, call, upload, shrinkImage, mediaUrl, configured, publicFees } from './api.js';
-import { money, DIGITAL, SELLER_TYPES, POSITIONS, splitFor } from './logic.js';
+import { api, call, upload, shrinkImage, mediaUrl, configured, publicFees, getProfile, profileImg, sendHit, pictureDataUrl } from './api.js';
+import { money, DIGITAL, SELLER_TYPES, POSITIONS, splitFor, FONTS, PATTERNS, THEME_PRESETS, DEFAULT_THEME, cleanHandle } from './logic.js';
 import { nightdriveUrl } from '../firebase-config.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -71,6 +71,8 @@ const pic = (l, label) => imgOf(l) ? `<img src="${esc(imgOf(l))}" alt="" loading
 const priceFor = (l, size = '') => l.prices?.[size] ?? l.price;
 const priceLabel = l => { const v = Object.values(l.prices || {}); return v.length > 1 && Math.min(...v) !== Math.max(...v) ? 'from ' + money(Math.min(...v)) : money(l.price); };
 const soldOut = l => l.type === 'merch' && l.stock === 0;
+// a seller's name, linked to their profile when they have one
+const byLink = (l, name = l.sellerName) => l.sellerHandle && !l.official ? `<a href="#/@${esc(l.sellerHandle)}" class="who-link">${esc(name)}</a>` : esc(name);
 
 // ---------- sign in ----------
 const dlg = $('#signin');
@@ -105,7 +107,7 @@ api.onAuth(u => {
   $('#libLink').hidden = !u;
   // re-draw signed-in pages only when the person actually changes (not on the first report at load)
   const uid = u?.uid || null;
-  if (lastUid !== undefined && uid !== lastUid && /^#\/(sell|library|cart|admin)/.test(location.hash)) route();
+  if (lastUid !== undefined && uid !== lastUid && /^#\/(sell|library|cart|admin|profile|@)/.test(location.hash)) route();
   lastUid = uid;
 });
 
@@ -155,13 +157,13 @@ async function home(section) {
     <article class="card"><span class="tape" aria-hidden="true"></span>
       <a href="#/item/${esc(l.id)}" class="ph" aria-label="${esc(l.title)}">${pic(l, '[NO PHOTO]')}${l.official ? '<span class="badge">OFFICIAL</span>' : ''}${soldOut(l) ? '<span class="soldout">sold out</span>' : ''}</a>
       <h3><a href="#/item/${esc(l.id)}">${esc(l.title)}</a></h3>
-      <div class="row"><span>${esc(l.sellerName)}</span><span style="color: var(--ink)">${priceLabel(l)}</span></div>
+      <div class="row"><span>${byLink(l)}</span><span style="color: var(--ink)">${priceLabel(l)}</span></div>
       <a href="#/item/${esc(l.id)}" class="btn" style="width: 100%">${soldOut(l) ? 'Sold out' : 'View'}</a>
     </article>`).join('') : empty('merch');
   $('#beatList').innerHTML = beats.length ? beats.map(l => `
     <div class="beat">
       <button type="button" class="play" data-play="${esc(l.id)}" data-key="${esc(l.previewKey)}" aria-label="Play preview">${ICON.play}</button>
-      <div class="who titlebox"><a href="#/item/${esc(l.id)}" class="hd" style="font-size: 22px">${esc(l.title)}</a><div class="dim" style="font-size: 18px">prod. ${esc(l.sellerName)}</div><div class="meta-sm">${[l.bpm ? l.bpm + ' BPM' : '', l.musicKey].filter(Boolean).map(esc).join(' · ')}</div></div>
+      <div class="who titlebox"><a href="#/item/${esc(l.id)}" class="hd" style="font-size: 22px">${esc(l.title)}</a><div class="dim" style="font-size: 18px">prod. ${byLink(l)}</div><div class="meta-sm">${[l.bpm ? l.bpm + ' BPM' : '', l.musicKey].filter(Boolean).map(esc).join(' · ')}</div></div>
       ${WAVE}
       <div class="meta">${[l.bpm ? l.bpm + ' BPM' : '', l.musicKey].filter(Boolean).map(esc).join(' · ') || '—'}</div>
       <div class="price">${money(l.price)}</div>
@@ -172,7 +174,7 @@ async function home(section) {
       <div class="cover"><a href="#/item/${esc(l.id)}" style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center" aria-label="${esc(l.title)}">${imgOf(l) ? `<img src="${esc(imgOf(l))}" alt="" loading="lazy" decoding="async">` : '[COVER ART]'}</a>
         <button type="button" class="play big" data-play="${esc(l.id)}" data-key="${esc(l.previewKey)}" aria-label="Play preview">${ICON.play}</button></div>
       <h3><a href="#/item/${esc(l.id)}">${esc(l.title)}</a></h3>
-      <div class="row" style="display: flex; justify-content: space-between" ><span class="dim">${esc(l.artist || l.sellerName)}</span><span>${money(l.price)}</span></div>
+      <div class="row" style="display: flex; justify-content: space-between" ><span class="dim">${l.artist ? esc(l.artist) : byLink(l)}</span><span>${money(l.price)}</span></div>
       <button type="button" class="btn small" data-add="${esc(l.id)}">Add to cart</button>
     </article>`).join('') : empty('songs');
   view.querySelectorAll('[data-add]').forEach(b => b.onclick = () => cart.add(all.find(l => l.id === b.dataset.add)));
@@ -190,7 +192,7 @@ async function item(id) {
     <div class="art"><div class="${digital ? 'cover' : 'ph'}" style="${digital ? '' : 'border-style: solid'}">${pic(l, digital ? '[COVER ART]' : '[NO PHOTO]')}${l.official ? '<span class="badge">OFFICIAL</span>' : ''}
       ${l.previewKey ? `<button type="button" class="play big" data-play="${esc(l.id)}" data-key="${esc(l.previewKey)}" aria-label="Play preview">${ICON.play}</button>` : ''}</div></div>
     <div class="info">
-      <p class="dim" style="margin: 0">${esc({ merch: 'merch', beat: 'beat', song: 'song' }[l.type])} · ${l.type === 'beat' ? 'prod. ' : 'by '}${esc(l.type === 'song' && l.artist ? l.artist : l.sellerName)}</p>
+      <p class="dim" style="margin: 0">${esc({ merch: 'merch', beat: 'beat', song: 'song' }[l.type])} · ${l.type === 'beat' ? 'prod. ' : 'by '}${l.type === 'song' && l.artist ? esc(l.artist) : byLink(l)}</p>
       <h1 class="rough">${esc(l.title)}</h1>
       <div class="price-big" id="itemPrice">${money(priceFor(l, (l.sizes || []).find(z => !l.unavailable?.includes(z)) || ''))}</div>
       ${l.type === 'beat' ? `<p class="dim" style="margin: 0">${[l.bpm ? l.bpm + ' BPM' : '', l.musicKey].filter(Boolean).map(esc).join(' · ')}</p>` : ''}
@@ -241,7 +243,8 @@ async function library() {
     const seller = sessionStorage.getItem('richgxth-paying');
     if (seller) { cart.set(cart.get().filter(it => it.seller !== seller)); sessionStorage.removeItem('richgxth-paying'); }
   }
-  view.innerHTML = wrap(`<section class="block"><div class="sechead"><div><h2 class="rough">Library</h2><p>your beats, songs and orders.</p></div></div>
+  view.innerHTML = wrap(`<section class="block"><div class="sechead"><div><h2 class="rough">Library</h2><p>your beats, songs and orders.</p></div>
+      <a href="${api.profile?.profile ? `#/@${esc(api.profile.profile.handle)}` : '#/profile'}" class="btn">${api.profile?.profile ? 'My profile' : 'Make your profile'}</a></div>
     ${paid ? '<p class="note" id="paidNote">Payment received. Your stuff shows up here in a few seconds.</p>' : ''}
     <h3 class="hd" style="font-size: 30px; margin: 32px 0 8px">Downloads</h3><div id="dl"><p class="dim">digging…</p></div>
     <h3 class="hd" style="font-size: 30px; margin: 48px 0 8px">Orders</h3><div id="ord"></div></section>`);
@@ -283,26 +286,39 @@ async function sell() {
     return;
   }
   if (!me.canSell) { applyView(me); return; }
+  const TABS = [['listings', 'Listings'], ['orders', 'Orders'], ['stats', 'Stats'], ['payouts', 'Payouts & store'], ['profile', 'Profile']];
+  const [, , want] = location.hash.split('?')[0].split('/');
+  const tab = TABS.some(t => t[0] === want) ? want : q.get('payouts') ? 'payouts' : 'listings';
+  const todo = [!me.payoutsReady && ['payouts', 'set up payouts'], !me.shopify && ['payouts', 'connect your Shopify store'], !me.profile && ['profile', 'make your profile']].filter(Boolean);
   view.innerHTML = wrap(`<section class="block">
-    <div class="sechead"><div><h2 class="rough">Sell</h2><p>list beats, songs and merch. you keep <span data-keep>85</span>% of every community sale.</p></div>
-      ${me.isAdmin ? '<a href="#/admin" class="btn red">Admin</a>' : ''}</div>
-    <div class="stack" style="gap: 28px">
-      <div class="panel"><form id="profileForm" style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end"><label style="flex: 1 1 260px">Name you sell under<input name="displayName" value="${esc(me.displayName)}" maxlength="40" required></label><button class="btn">Save name</button></form></div>
-      <div class="panel" style="display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between">
+    <div class="sechead"><div><h2 class="rough">Seller desk</h2><p>list beats, songs and merch. you keep <span data-keep>85</span>% of every community sale.</p></div>
+      <div style="display: flex; gap: 10px; flex-wrap: wrap">${me.profile ? `<a href="#/@${esc(me.profile.handle)}" class="btn">View my profile</a>` : ''}${me.isAdmin ? '<a href="#/admin" class="btn red">Admin</a>' : ''}</div></div>
+    ${todo.length ? `<p class="note setup-note">To start selling: ${todo.map(([t, x]) => `<a href="#/sell/${t}" class="accent">${x}</a>`).join(' · ')}</p>` : ''}
+    <nav class="tabs portal-tabs" aria-label="Seller desk">${TABS.map(([k, v]) => `<a href="#/sell/${k}" class="btn small ${k === tab ? 'red' : ''}" ${k === tab ? 'aria-current="page"' : ''}>${v}</a>`).join('')}</nav>
+    <div class="stack" style="gap: 28px; margin-top: 22px" id="tabBody"></div></section>`);
+  const body = $('#tabBody');
+  if (tab === 'listings') {
+    body.innerHTML = `<div class="panel"><h3 class="hd" style="margin: 0 0 16px; font-size: 26px" id="formTitle">New listing</h3><div id="listingForm"></div></div>
+      <div><h3 class="hd" style="font-size: 30px; margin: 16px 0 4px">Your listings</h3><div id="mine"><p class="dim">digging…</p></div></div>`;
+    listingForm(me, null);
+    loadMine(me);
+  } else if (tab === 'orders') {
+    body.innerHTML = `<div><h3 class="hd" style="font-size: 30px; margin: 0 0 4px">Orders</h3><p class="dim" style="margin: 0 0 12px">Mark merch shipped once it’s in the mail.</p><div id="sales"></div></div>`;
+    loadSales('#sales', () => api.mySales());
+  } else if (tab === 'stats') {
+    statsTab(body);
+  } else if (tab === 'payouts') {
+    body.innerHTML = `<div class="panel" style="display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between">
         <div><h3 class="hd" style="margin: 0; font-size: 26px">Payouts</h3><p class="dim" style="margin: 4px 0 0">${me.payoutsReady ? 'Stripe is set up. Your listings are live.' : me.hasPayouts ? 'Finish your Stripe setup so your listings can go live.' : 'Connect Stripe to get paid. Your listings stay hidden until you do.'}</p></div>
         <div style="display: flex; gap: 10px; align-items: center"><span class="pill ${me.payoutsReady ? 'ok' : 'warn'}">${me.payoutsReady ? 'ready' : 'not set up'}</span><button type="button" class="btn ${me.payoutsReady ? '' : 'red'}" id="payBtn">${me.payoutsReady ? 'Open Stripe dashboard' : me.hasPayouts ? 'Finish Stripe setup' : 'Set up payouts'}</button></div></div>
-      <div class="panel" id="shopPanel"></div>
-      <div class="panel"><h3 class="hd" style="margin: 0 0 16px; font-size: 26px" id="formTitle">New listing</h3><div id="listingForm"></div></div>
-      <div><h3 class="hd" style="font-size: 30px; margin: 16px 0 4px">Your listings</h3><div id="mine"><p class="dim">digging…</p></div></div>
-      <div><h3 class="hd" style="font-size: 30px; margin: 16px 0 4px">Sales</h3><div id="sales"></div></div>
-    </div></section>`);
+      <div class="panel" id="shopPanel"></div>`;
+    $('#payBtn').onclick = e => busy(e.currentTarget, async () => { location.href = (await call('connectOnboard')).url; });
+    shopPanel(me, false);
+  } else {
+    body.innerHTML = '<div id="profileEditor"><p class="dim">digging…</p></div>';
+    profileEditor($('#profileEditor'));
+  }
   showFees();
-  $('#profileForm').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { await call('saveProfile', { displayName: e.target.displayName.value }); await api.refreshProfile(); toast('Saved.'); }); };
-  $('#payBtn').onclick = e => busy(e.currentTarget, async () => { location.href = (await call('connectOnboard')).url; });
-  shopPanel(me, false);
-  listingForm(me, null);
-  loadMine(me);
-  loadSales('#sales', () => api.mySales());
 }
 
 // fills in the live fee wherever the page mentions it
@@ -312,6 +328,266 @@ async function showFees() {
   const pct = n => String(Math.round(n * 10000) / 100);
   view.querySelectorAll('[data-fee]').forEach(x => { x.textContent = pct(f); });
   view.querySelectorAll('[data-keep]').forEach(x => { x.textContent = pct(1 - f); });
+}
+
+// ---------- profiles (MySpace-style) ----------
+const FONT_CSS = { hand: "'Patrick Hand', cursive", marker: "'Permanent Marker', cursive", type: "'Special Elite', 'Courier New', monospace", gothic: "'UnifrakturMaguntia', 'Old English Text MT', serif", clean: "system-ui, -apple-system, 'Segoe UI', sans-serif" };
+// body text stays readable: decorative fonts are for headings only
+const BODY_FONT = { hand: 'hand', marker: 'hand', type: 'type', gothic: 'hand', clean: 'clean' };
+const EXTRA_FONTS = { type: 'Special+Elite', gothic: 'UnifrakturMaguntia' };
+function loadFont(f) {
+  if (!EXTRA_FONTS[f] || document.querySelector(`link[data-font="${f}"]`)) return;
+  const l = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: `https://fonts.googleapis.com/css2?family=${EXTRA_FONTS[f]}&display=swap` });
+  l.dataset.font = f;
+  document.head.append(l);
+}
+function applyTheme(t) {
+  const th = { ...DEFAULT_THEME, ...(t || {}) };
+  loadFont(th.font);
+  const b = document.body;
+  b.classList.add('on-profile');
+  b.dataset.pattern = th.pattern;
+  for (const [k, v] of Object.entries({ '--p-bg': th.bg, '--p-panel': th.panel, '--p-accent': th.accent, '--p-text': th.text, '--p-head': FONT_CSS[th.font], '--p-body': FONT_CSS[BODY_FONT[th.font]] })) b.style.setProperty(k, v);
+  return () => { b.classList.remove('on-profile'); delete b.dataset.pattern; ['--p-bg', '--p-panel', '--p-accent', '--p-text', '--p-head', '--p-body'].forEach(k => b.style.removeProperty(k)); };
+}
+const avatarHtml = (uid, v, name, size = 'big') => v ? `<img class="av av-${size}" src="${esc(profileImg(uid, 'avatar', v))}" alt="${esc(name)}" loading="lazy" decoding="async">`
+  : `<span class="av av-${size} av-empty" aria-hidden="true">${esc((name || '?').trim().charAt(0).toUpperCase())}</span>`;
+const when = t => t ? new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+const linkLabel = u => u.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '').slice(0, 42);
+
+async function profilePage(handle) {
+  view.innerHTML = wrap('<section class="block"><p class="dim">digging…</p></section>');
+  let p;
+  try { p = await getProfile(cleanHandle(handle)); } catch (e) { view.innerHTML = wrap(`<section class="block"><div class="empty">${esc(e.message)}</div></section>`); return; }
+  if (!p) { view.innerHTML = wrap(`<section class="block"><div class="empty"><p class="salt" style="font-size: 24px; color: var(--ink)">nobody here</p><p>There’s no @${esc(cleanHandle(handle))} on RichGXTH.</p><a href="#/" class="btn">Go home</a></div></section>`); return; }
+  cleanup = applyTheme(p.theme);
+  document.title = `${p.name} (@${p.handle}) — RichGXTH`;
+  sendHit(p.uid, 'view');
+  const mine = api.user?.uid === p.uid;
+  const first = p.name;
+  const role = p.seller ? `${esc(SELLER_TYPES[p.seller.type] || '')} · ${esc(p.seller.position)} · ${p.seller.with && p.seller.with !== 'Independent' ? `with ${esc(p.seller.with)}` : 'Independent'}` : 'Fan';
+  const share = `${location.origin}${location.pathname}#/@${p.handle}`;
+  const drops = p.listings;
+  view.innerHTML = wrap(`<div class="mys">
+    <div class="mys-banner">${p.bannerV ? `<img src="${esc(profileImg(p.uid, 'banner', p.bannerV))}" alt="" decoding="async">` : ''}</div>
+    <div class="mys-grid">
+      <aside class="mys-left">
+        <div class="mys-box mys-id">
+          <h1 class="mys-name">${esc(p.name)}</h1>
+          <div class="mys-idrow">${avatarHtml(p.uid, p.avatarV, p.name)}
+            <div class="mys-facts">${p.headline ? `<p class="mys-headline">“${esc(p.headline)}”</p>` : ''}
+              <p>${role}</p>
+              ${p.mood ? `<p><b>Mood:</b> ${esc(p.mood)}</p>` : ''}
+              <p class="dim-p">@${esc(p.handle)}</p>
+              <p class="dim-p">Member since ${esc(when(p.createdAt))}</p></div></div>
+          ${mine ? `<a href="#/${p.seller ? 'sell/profile' : 'profile'}" class="btn small mys-btn" style="margin-top: 12px">Edit profile</a>` : ''}
+        </div>
+        ${p.song ? `<div class="mys-box mys-song"><h2 class="mys-h">Profile song</h2>
+          <div class="mys-songrow"><button type="button" class="play" data-play="${esc(p.song.id)}" data-key="${esc(p.song.previewKey)}" aria-label="Play preview">${ICON.play}</button>
+          <a href="#/item/${esc(p.song.id)}" class="mys-songtitle">${esc(p.song.title)}</a></div></div>` : ''}
+        <div class="mys-box mys-contact"><h2 class="mys-h">Contacting ${esc(first)}</h2>
+          <div class="mys-contactgrid">
+            <button type="button" data-share>Share profile</button>
+            ${p.commentsOn ? '<a href="#mysComments" data-jump="mysComments">Leave a comment</a>' : '<span class="off">Comments off</span>'}
+            ${drops.length ? '<a href="#mysDrops" data-jump="mysDrops">Shop their drops</a>' : '<span class="off">No drops yet</span>'}
+            ${p.top8.length ? '<a href="#mysFriends" data-jump="mysFriends">See their Top 8</a>' : '<span class="off">No Top 8 yet</span>'}</div></div>
+        ${p.links.length ? `<div class="mys-box"><h2 class="mys-h">${esc(first)}’s links</h2><ul class="mys-links">${p.links.map(u => `<li><a href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow">${esc(linkLabel(u))}</a></li>`).join('')}</ul></div>` : ''}
+      </aside>
+      <main class="mys-right">
+        <div class="mys-box"><h2 class="mys-h">${esc(first)}’s blurbs</h2>
+          <h3 class="mys-sub">About me:</h3><p class="mys-bio">${p.bio ? esc(p.bio) : '<span class="dim-p">Nothing here yet.</span>'}</p></div>
+        <div class="mys-box" id="mysDrops"><h2 class="mys-h">${esc(first)}’s drops</h2>
+          ${drops.length ? `<div class="mys-drops">${drops.map(l => `<a href="#/item/${esc(l.id)}" class="mys-drop">
+              <span class="mys-dropimg">${imgOf(l) ? `<img src="${esc(imgOf(l))}" alt="" loading="lazy" decoding="async">` : `<span>${esc(l.type)}</span>`}</span>
+              <span class="mys-droptitle">${esc(l.title)}</span><span class="mys-dropmeta">${esc(l.type)} · ${priceLabel(l)}</span></a>`).join('')}</div>` : '<p class="dim-p">Nothing for sale yet.</p>'}</div>
+        <div class="mys-box" id="mysFriends"><h2 class="mys-h">${esc(first)}’s friend space</h2>
+          <p class="mys-count"><b>${esc(p.name)}</b> has <b>${p.top8.length}</b> ${p.top8.length === 1 ? 'friend' : 'friends'} in their Top 8.</p>
+          ${p.top8.length ? `<div class="mys-top8">${p.top8.map(f => `<a href="#/@${esc(f.handle)}" class="mys-friend">${avatarHtml(f.uid, f.avatarV, f.name, 'mid')}<span>${esc(f.name)}</span>${f.position ? `<small>${esc(f.position)}</small>` : ''}</a>`).join('')}</div>` : ''}</div>
+        <div class="mys-box" id="mysComments"><h2 class="mys-h">${esc(first)}’s friends comments</h2>
+          <p class="mys-count">Displaying <b id="cShown">${p.comments.length}</b> of <b id="cTotal">${p.commentCount}</b> comments</p>
+          ${p.commentsOn ? (api.user ? `<form class="mys-cform" id="cForm"><label class="sr-only" for="cText">Your comment</label><textarea id="cText" name="text" rows="3" maxlength="500" placeholder="say something nice. or don’t." required></textarea><button class="btn small mys-btn">Post comment</button></form>`
+            : '<p><button type="button" class="btn small mys-btn" data-signin>Sign in to comment</button></p>') : '<p class="dim-p">Comments are turned off.</p>'}
+          <ol class="mys-comments" id="cList"></ol></div>
+      </main>
+    </div></div>`);
+  const list = $('#cList');
+  const drawComments = () => {
+    list.innerHTML = p.comments.map(c => `<li class="mys-comment" data-id="${esc(c.id)}">
+      <a ${c.authorHandle ? `href="#/@${esc(c.authorHandle)}"` : ''} class="mys-cwho">${avatarHtml(c.authorUid, c.authorAvatarV, c.authorName, 'small')}<span>${esc(c.authorName)}</span></a>
+      <div class="mys-cbody"><p class="mys-cwhen">${esc(new Date(c.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }))}</p>
+        <p class="mys-ctext">${esc(c.text)}</p>
+        ${api.user && (mine || c.authorUid === api.user.uid || api.profile?.isAdmin) ? '<button type="button" class="mys-cdel" data-del>Delete</button>' : ''}</div></li>`).join('');
+    $('#cShown').textContent = p.comments.length;
+  };
+  drawComments();
+  list.onclick = e => {
+    const b = e.target.closest('[data-del]'); if (!b) return;
+    const li = b.closest('[data-id]');
+    if (!confirm('Delete this comment?')) return;
+    busy(b, async () => { await call('deleteComment', { id: li.dataset.id }); p.comments = p.comments.filter(c => c.id !== li.dataset.id); p.commentCount--; $('#cTotal').textContent = p.commentCount; drawComments(); toast('Deleted.'); });
+  };
+  const cf = $('#cForm');
+  if (cf) cf.onsubmit = e => {
+    e.preventDefault();
+    busy(e.submitter, async () => {
+      const c = await call('postComment', { handle: p.handle, text: cf.text.value });
+      p.comments.unshift(c); p.commentCount++; $('#cTotal').textContent = p.commentCount; cf.reset(); drawComments(); toast('Posted.');
+    });
+  };
+  view.querySelector('[data-share]').onclick = async () => {
+    try { if (navigator.share) await navigator.share({ title: `${p.name} on RichGXTH`, url: share }); else { await navigator.clipboard.writeText(share); toast('Profile link copied.'); } }
+    catch (e) { if (e?.name !== 'AbortError') toast(share); }
+  };
+  view.querySelectorAll('[data-jump]').forEach(a => { a.onclick = e => { e.preventDefault(); document.getElementById(a.dataset.jump)?.scrollIntoView({ behavior: 'smooth' }); }; });
+  view.querySelectorAll('[data-signin]').forEach(b => { b.onclick = openSignIn; });
+  view.querySelector('.mys').addEventListener('click', e => { if (e.target.closest('[data-play]')) sendHit(p.uid, 'play'); });
+  syncPlayButtons();
+}
+
+// the profile editor: on the seller desk (Profile tab) and at #/profile for fans
+async function profileEditor(box) {
+  let data;
+  try { data = await call('myProfile'); } catch (e) { box.innerHTML = `<p class="dim">${esc(e.message)}</p>`; return; }
+  const p = data.profile;
+  const th = { ...DEFAULT_THEME, ...p.theme };
+  const top = [...p.top8, ...Array(8).fill('')].slice(0, 8);
+  box.innerHTML = `<div class="stack" style="gap: 24px">
+    <div class="panel"><h3 class="hd" style="margin: 0 0 4px; font-size: 28px">${data.exists ? 'Your profile' : 'Make your profile'}</h3>
+      <p class="dim" style="margin: 0 0 16px">${data.exists ? `Live at <a class="accent" href="#/@${esc(p.handle)}">#/@${esc(p.handle)}</a>.` : 'Pick a handle and you get your own page to share.'}</p>
+      <form class="form" id="pf">
+        <label>Handle<span class="handle-in"><span aria-hidden="true">@</span><input name="handle" value="${esc(p.handle)}" maxlength="24" autocapitalize="off" spellcheck="false" placeholder="yourname" required></span></label>
+        <label>Name<input name="name" value="${esc(p.name)}" maxlength="40" required></label>
+        <label>Headline<input name="headline" value="${esc(p.headline)}" maxlength="80" placeholder="a quote, a lyric, a warning"></label>
+        <label>Mood<input name="mood" value="${esc(p.mood)}" maxlength="30" placeholder="cold"></label>
+        <label class="full">About me<textarea name="bio" rows="5" maxlength="1000">${esc(p.bio)}</textarea></label>
+        <label class="full">Links (up to 5, one per line)<textarea name="links" rows="3" placeholder="soundcloud.com/you">${esc(p.links.join('\n'))}</textarea></label>
+        ${data.songs.length ? `<label class="full">Profile song<select name="songId"><option value="">None</option>${data.songs.map(x => `<option value="${esc(x.id)}" ${x.id === p.songId ? 'selected' : ''}>${esc(x.title)} (${x.type})</option>`).join('')}</select></label>` : '<input type="hidden" name="songId" value="">'}
+        <fieldset class="full fs"><legend>Look</legend>
+          <div class="presets">${Object.entries(THEME_PRESETS).map(([k, v]) => `<button type="button" class="preset" data-preset="${k}" style="--pb: ${v.bg}; --pa: ${v.accent}; --pt: ${v.text}">${{ grave: 'Grave', emo: 'Emo', y2k: 'Y2K', bloodmoon: 'Blood moon', notebook: 'Notebook' }[k] || k}</button>`).join('')}</div>
+          <div class="colors">${[['bg', 'Background'], ['panel', 'Boxes'], ['accent', 'Accent'], ['text', 'Text']].map(([k, v]) => `<label class="color"><input type="color" name="c_${k}" value="${th[k]}">${v}</label>`).join('')}</div>
+          <div class="form" style="margin-top: 12px; padding: 0">
+            <label>Font<select name="font">${Object.entries(FONTS).map(([k, v]) => `<option value="${k}" ${th.font === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+            <label>Wallpaper<select name="pattern">${Object.entries(PATTERNS).map(([k, v]) => `<option value="${k}" ${th.pattern === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div></fieldset>
+        <fieldset class="full fs"><legend>Top 8</legend><p class="dim" style="margin: 0 0 10px; font-size: 16px">Their handles, in order. They need a profile too.</p>
+          <div class="top8-in">${top.map((h, i) => `<label><span class="n">${i + 1}</span><span class="handle-in"><span aria-hidden="true">@</span><input name="t${i}" value="${esc(h)}" maxlength="24" autocapitalize="off" spellcheck="false" aria-label="Top 8 spot ${i + 1}"></span></label>`).join('')}</div></fieldset>
+        <label class="full check"><input type="checkbox" name="commentsOn" ${p.commentsOn !== false ? 'checked' : ''}> Let people comment on my profile</label>
+        <div class="full" style="display: flex; gap: 10px; flex-wrap: wrap"><button class="btn red">${data.exists ? 'Save profile' : 'Create profile'}</button>${data.exists ? `<a class="btn" href="#/@${esc(p.handle)}">View profile</a>` : ''}</div>
+      </form></div>
+    <div class="panel"><h3 class="hd" style="margin: 0 0 4px; font-size: 26px">Pictures</h3>
+      <p class="dim" style="margin: 0 0 14px">${data.exists ? 'Your profile picture is cropped square. Banners show wide across the top.' : 'Save your profile first, then add pictures.'}</p>
+      <div class="pics">${['avatar', 'banner'].map(k => `<div class="pic-slot pic-${k}">
+        <div class="pic-prev" id="prev_${k}">${p[k + 'V'] ? `<img src="${esc(profileImg(api.user.uid, k, p[k + 'V']))}" alt="">` : `<span>${k === 'avatar' ? 'no picture' : 'no banner'}</span>`}</div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap"><label class="btn small ${data.exists ? '' : 'disabled'}">${k === 'avatar' ? 'Profile picture' : 'Banner'}<input type="file" accept="image/jpeg,image/png,image/webp" data-pic="${k}" hidden ${data.exists ? '' : 'disabled'}></label>
+          ${p[k + 'V'] ? `<button type="button" class="btn small" data-rm="${k}">Remove</button>` : ''}</div></div>`).join('')}</div></div></div>`;
+  const f = $('#pf', box);
+  f.querySelectorAll('[data-preset]').forEach(b => { b.onclick = () => { const v = THEME_PRESETS[b.dataset.preset]; ['bg', 'panel', 'accent', 'text'].forEach(k => { f['c_' + k].value = v[k]; }); f.font.value = v.font; f.pattern.value = v.pattern; }; });
+  f.onsubmit = e => {
+    e.preventDefault();
+    busy(e.submitter, async () => {
+      const r = await call('saveMyProfile', {
+        handle: f.handle.value, name: f.name.value, headline: f.headline.value, mood: f.mood.value, bio: f.bio.value, links: f.links.value.split(/\n+/),
+        songId: f.songId.value || null, commentsOn: f.commentsOn.checked,
+        theme: { bg: f.c_bg.value, panel: f.c_panel.value, accent: f.c_accent.value, text: f.c_text.value, font: f.font.value, pattern: f.pattern.value },
+        top8: Array.from({ length: 8 }, (_, i) => f['t' + i].value).filter(Boolean),
+      });
+      await api.refreshProfile();
+      toast(data.exists ? 'Profile saved.' : `Your profile is live at @${r.profile.handle}.`);
+      profileEditor(box);
+    });
+  };
+  box.querySelectorAll('[data-pic]').forEach(inp => {
+    inp.onchange = () => {
+      const file = inp.files[0]; if (!file) return;
+      const kind = inp.dataset.pic;
+      busy(inp.closest('label'), async () => {
+        const dataUrl = await pictureDataUrl(file, kind);
+        await call('saveProfileImage', { kind, dataUrl });
+        toast(kind === 'avatar' ? 'Profile picture saved.' : 'Banner saved.');
+        profileEditor(box);
+      });
+    };
+  });
+  box.querySelectorAll('[data-rm]').forEach(b => { b.onclick = () => busy(b, async () => { await call('saveProfileImage', { kind: b.dataset.rm, dataUrl: '' }); toast('Removed.'); profileEditor(box); }); });
+}
+
+async function myProfilePage() {
+  if (!api.user) { view.innerHTML = needSignIn('make your profile'); return; }
+  view.innerHTML = wrap(`<section class="block"><div class="sechead"><div><h2 class="rough">Profile</h2><p>your page on RichGXTH. fans get one too.</p></div></div><div id="profileEditor"><p class="dim">digging…</p></div></section>`);
+  profileEditor($('#profileEditor'));
+}
+
+// ---------- seller stats ----------
+const METRICS = { revenue: ['Earnings', v => money(v)], units: ['Units sold', v => String(v)], views: ['Profile views', v => String(v)], plays: ['Song plays', v => String(v)] };
+async function statsTab(box, days = 30, metric = 'revenue') {
+  box.innerHTML = '<p class="dim">digging…</p>';
+  let s;
+  try { s = await call('myStats', { days }); } catch (e) { box.innerHTML = `<p class="dim">${esc(e.message)}</p>`; return; }
+  // over 90 days, show weeks instead of days
+  let series = s.series;
+  if (days > 90) {
+    series = [];
+    for (let i = 0; i < s.series.length; i += 7) {
+      const wk = s.series.slice(i, i + 7);
+      series.push({ day: wk[0].day, end: wk.at(-1).day, ...Object.fromEntries(Object.keys(METRICS).map(k => [k, wk.reduce((n, x) => n + x[k], 0)])) });
+    }
+  }
+  const P = s.period;
+  const tile = (label, value, sub = '') => `<div class="stat"><span class="stat-l">${label}</span><span class="stat-v">${value}</span>${sub ? `<span class="stat-s">${sub}</span>` : ''}</div>`;
+  box.innerHTML = `<div class="panel">
+    <div style="display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; margin-bottom: 16px">
+      <h3 class="hd" style="margin: 0; font-size: 28px">Stats</h3>
+      <div class="tabs" role="group" aria-label="Time range">${[[7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '1 year']].map(([d, l]) => `<button type="button" class="btn small ${d === days ? 'red' : ''}" data-days="${d}" aria-pressed="${d === days}">${l}</button>`).join('')}</div></div>
+    <div class="stats">${tile('Earnings', money(P.revenue), 'your share, after the fee')}${tile('Units sold', P.units)}${tile('Orders', P.orders)}${tile('Profile views', P.views)}${tile('Song plays', P.plays)}${tile('Views → sales', P.conversion == null ? '—' : (Math.round(P.conversion * 1000) / 10) + '%', 'orders per profile view')}</div>
+    <div class="tabs" role="group" aria-label="Chart" style="margin: 22px 0 8px">${Object.entries(METRICS).map(([k, [l]]) => `<button type="button" class="btn small ${k === metric ? 'red' : ''}" data-metric="${k}" aria-pressed="${k === metric}">${l}</button>`).join('')}</div>
+    <div class="chart" id="chart"></div>
+    <details class="chart-table"><summary class="dim">Show as a table</summary><table><thead><tr><th>${days > 90 ? 'Week of' : 'Day'}</th>${Object.values(METRICS).map(([l]) => `<th>${l}</th>`).join('')}</tr></thead>
+      <tbody>${series.slice().reverse().map(x => `<tr><td>${esc(x.day)}</td>${Object.entries(METRICS).map(([k, [, f]]) => `<td>${f(x[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></details>
+    <p class="dim" style="margin: 16px 0 0; font-size: 15px">All time: ${money(s.allTime.revenue)} from ${s.allTime.orders} ${s.allTime.orders === 1 ? 'order' : 'orders'}.</p></div>
+  <div class="panel"><h3 class="hd" style="margin: 0 0 10px; font-size: 26px">Best sellers</h3>
+    ${s.best.length ? `<ol class="best">${s.best.map(b => `<li><a href="#/item/${esc(b.id)}">${esc(b.title)}</a><span class="dim">${esc(b.type || '')}</span><span>${b.units} sold</span><span>${money(b.revenue)}</span></li>`).join('')}</ol>` : '<p class="dim">No sales yet. Share your profile to get the first one.</p>'}</div>`;
+  box.querySelectorAll('[data-days]').forEach(b => { b.onclick = () => statsTab(box, Number(b.dataset.days), metric); });
+  box.querySelectorAll('[data-metric]').forEach(b => { b.onclick = () => statsTab(box, days, b.dataset.metric); });
+  barChart($('#chart', box), series, metric, days > 90);
+}
+
+// one series, one axis; a tooltip per bar
+function barChart(el, series, metric, weekly) {
+  const [label, fmt] = METRICS[metric];
+  const draw = () => {
+    const W = Math.max(280, el.clientWidth), H = 220, padL = 58, padB = 26, padT = 10, plotW = W - padL - 6, plotH = H - padB - padT;
+    const max = Math.max(1, ...series.map(x => x[metric]));
+    const nice = (() => { const e = Math.pow(10, Math.floor(Math.log10(max))); return [1, 2, 2.5, 5, 10].map(m => m * e).find(m => m >= max); })();
+    const band = plotW / series.length, gap = Math.min(2, band * 0.25), bw = Math.max(1, band - gap);
+    const y = v => padT + plotH - (v / nice) * plotH;
+    const ticks = [0, nice / 2, nice];
+    const bars = series.map((x, i) => {
+      const v = x[metric]; if (!v) return '';
+      const bx = padL + i * band + gap / 2, top = y(v), h = padT + plotH - top, r = Math.min(4, bw / 2, h);
+      return `<path d="M${bx},${padT + plotH} V${top + r} Q${bx},${top} ${bx + r},${top} H${bx + bw - r} Q${bx + bw},${top} ${bx + bw},${top + r} V${padT + plotH} Z" class="bar"></path>`;
+    }).join('');
+    const every = Math.ceil(series.length / Math.max(2, Math.floor(plotW / 70)));
+    const fmtDay = d => new Date(d + 'T12:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    el.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="${esc(label)} per ${weekly ? 'week' : 'day'}">
+      ${ticks.map(t => `<line x1="${padL}" x2="${W - 6}" y1="${y(t)}" y2="${y(t)}" class="grid"></line><text x="${padL - 8}" y="${y(t) + 4}" text-anchor="end" class="tick">${esc(metric === 'revenue' ? '$' + Math.round(t / 100) : Math.round(t))}</text>`).join('')}
+      ${bars}
+      ${series.map((x, i) => i % every === 0 ? `<text x="${padL + i * band + band / 2}" y="${H - 6}" text-anchor="middle" class="tick">${esc(fmtDay(x.day))}</text>` : '').join('')}
+      ${series.map((x, i) => `<rect x="${padL + i * band}" y="${padT}" width="${band}" height="${plotH}" class="hit" data-i="${i}"></rect>`).join('')}
+    </svg><div class="tip" hidden></div>`;
+    const tip = el.querySelector('.tip');
+    el.querySelector('svg').onpointermove = e => {
+      const r = e.target.closest('.hit'); if (!r) { tip.hidden = true; return; }
+      const x = series[r.dataset.i];
+      tip.innerHTML = `<b>${esc(weekly ? `Week of ${fmtDay(x.day)}` : fmtDay(x.day))}</b><br>${esc(label)}: ${esc(fmt(x[metric]))}`;
+      tip.hidden = false;
+      const bx = padL + Number(r.dataset.i) * band + band / 2;
+      tip.style.left = Math.min(W - 150, Math.max(0, bx - 70)) + 'px';
+      tip.style.top = Math.max(0, y(x[metric]) - 58) + 'px';
+    };
+    el.querySelector('svg').onpointerleave = () => { tip.hidden = true; };
+  };
+  draw();
+  const ro = new ResizeObserver(() => { if (el.isConnected) draw(); else ro.disconnect(); });
+  ro.observe(el);
 }
 
 // ---------- applying to sell ----------
@@ -751,6 +1027,7 @@ async function route() {
   window.scrollTo(0, 0);
   document.body.classList.toggle('on-drops', parts[0] === 'drops');
   await api.ready;
+  if (parts[0]?.startsWith('@')) { await profilePage(decodeURIComponent(parts[0].slice(1))); return; }
   switch (parts[0]) {
     case 'drops': {
       if (!document.querySelector('link[href="drops.css"]')) {
@@ -766,6 +1043,7 @@ async function route() {
     case 'library': await library(); break;
     case 'sell': await sell(); break;
     case 'admin': await adminPage(); document.title = 'Admin — RichGXTH'; return;
+    case 'profile': await myProfilePage(); document.title = 'Your profile — RichGXTH'; return;
     case 'merch': case 'beats': case 'songs': case 'shows': await home(parts[0]); break;
     default: await home();
   }

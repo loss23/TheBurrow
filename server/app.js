@@ -15,6 +15,12 @@ import { makeStripe, verifyWebhook } from './lib/stripe-lite.js';
 
 const ACTIONS = {
   me: (h, u) => h.me(u),
+  myProfile: (h, u) => h.myProfile(u),
+  saveMyProfile: (h, u, d) => h.saveMyProfile(u, d),
+  saveProfileImage: (h, u, d) => h.saveProfileImage(u, d),
+  postComment: (h, u, d) => h.postComment(u, d),
+  deleteComment: (h, u, d) => h.deleteComment(u, d),
+  myStats: (h, u, d) => h.myStats(u, d),
   applySeller: (h, u, d) => h.applySeller(u, d),
   sellerApplications: (h, u, d) => h.sellerApplications(u, d),
   reviewSeller: (h, u, d) => h.reviewSeller(u, d),
@@ -132,6 +138,27 @@ export async function handleRequest(req, env, deps) {
   if (req.method === 'GET' && url.pathname === '/api/fees') {
     try { return json(await getApp().handlers.publicSettings(), 200, { ...cors, 'Cache-Control': 'public, max-age=60' }); }
     catch { return json({ communityFee: null }, 200, cors); }
+  }
+
+  // public profile pages (no sign-in)
+  if (req.method === 'GET' && url.pathname === '/api/profile') {
+    try {
+      const p = await getApp().handlers.publicProfile(url.searchParams.get('handle') || '');
+      return p ? json(p, 200, { ...cors, 'Cache-Control': 'public, max-age=15' }) : json({ error: { code: 'not-found', message: 'No profile here.' } }, 404, cors);
+    } catch (e) { console.error('Profile failed', e.message); return json({ error: { code: 'internal', message: 'The profile didn’t load. Try again.' } }, 500, cors); }
+  }
+  const pim = req.method === 'GET' && url.pathname.match(/^\/api\/pimg\/([A-Za-z0-9_-]{1,128})\/(avatar|banner)$/);
+  if (pim) {
+    try {
+      const img = await getApp().handlers.profileImage(pim[1], pim[2]);
+      if (!img) return new Response('Not found', { status: 404, headers: cors });
+      const bytes = Uint8Array.from(atob(img.base64), c => c.charCodeAt(0));
+      return new Response(bytes, { headers: { ...cors, 'Content-Type': img.type, 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' } });
+    } catch { return new Response('Not found', { status: 404, headers: cors }); }
+  }
+  if (req.method === 'POST' && url.pathname === '/api/hit') {
+    try { const d = await req.json(); await getApp().handlers.hit(d.uid, d.kind); } catch (e) { console.warn('hit not counted', e.message); }
+    return new Response(null, { status: 204, headers: cors });
   }
 
   if (req.method === 'GET' && url.pathname.startsWith('/dl/')) {

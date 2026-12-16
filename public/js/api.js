@@ -149,3 +149,42 @@ export const api = {
 // the community fee, for "you keep 85%" (public; no sign-in needed)
 let feesP;
 export const publicFees = () => feesP ||= fetch(`${API}/api/fees`).then(r => r.ok ? r.json() : {}).catch(() => ({}));
+
+// ---------- public profiles ----------
+export async function getProfile(handle) {
+  const r = await fetch(`${API}/api/profile?handle=${encodeURIComponent(handle)}`);
+  if (r.status === 404) return null;
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.error?.message || 'The profile didn’t load. Try again.');
+  return body;
+}
+export const profileImg = (uid, kind, v) => v ? `${API}/api/pimg/${encodeURIComponent(uid)}/${kind}?v=${v}` : '';
+// one profile view / song play per visit; plain text so the browser doesn't preflight it
+export function sendHit(uid, kind) {
+  const k = `richgxth-hit:${uid}:${kind}`;
+  try { if (sessionStorage.getItem(k)) return; sessionStorage.setItem(k, '1'); } catch { /* private mode */ }
+  fetch(`${API}/api/hit`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ uid, kind }), keepalive: true }).catch(() => {});
+}
+// avatar: square crop; banner: wide. Returns a JPEG data URL small enough to store.
+export async function pictureDataUrl(file, kind) {
+  if (!/^image\//.test(file.type)) throw new Error('Pick a picture (JPG, PNG or WebP).');
+  const bmp = await createImageBitmap(file).catch(() => null);
+  if (!bmp) throw new Error('That picture couldn’t be opened. Try a JPG or PNG.');
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  if (kind === 'avatar') {
+    const side = Math.min(bmp.width, bmp.height), out = Math.min(360, side);
+    c.width = c.height = out;
+    g.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, out, out);
+  } else {
+    const k = Math.min(1, 1400 / bmp.width);
+    c.width = Math.round(bmp.width * k); c.height = Math.round(Math.min(bmp.height * k, c.width / 2));
+    const srcH = c.height / k;
+    g.drawImage(bmp, 0, (bmp.height - srcH) / 2, bmp.width, srcH, 0, 0, c.width, c.height);
+  }
+  const max = kind === 'avatar' ? 110_000 : 380_000;
+  for (const q of [0.86, 0.76, 0.64, 0.5, 0.38]) {
+    const url = c.toDataURL('image/jpeg', q);
+    if (url.length <= max) return url;
+  }
+  throw new Error('That picture is too detailed to fit. Try a smaller one.');
+}

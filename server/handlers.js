@@ -26,6 +26,8 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     const u = await get(`users/${user.uid}`);
     const out = { uid: user.uid, displayName: displayName(u, user), hasPayouts: !!u?.stripeAccountId, payoutsReady: !!u?.payoutsReady, isAdmin: isAdmin(user), shopify: u?.shopify || null,
       seller: u?.seller || { status: 'none' }, canSell: isAdmin(user) || sellerOk(u) };
+    const prof = await get(`profiles/${user.uid}`);
+    out.profile = prof ? { handle: prof.handle, name: prof.name } : null;
     if (out.seller.status === 'rejected' || out.seller.status === 'suspended') out.seller.note = (await get(`applications/${user.uid}`))?.note || '';
     if (out.isAdmin) {
       out.officialShop = (await get('config/officialShop')) || null;
@@ -88,6 +90,139 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     // their listings go live (or come down) with the decision
     await refreshListings(['sellerId', '==', uid], { shop: !!u?.shopify, payoutsReady: !!u?.payoutsReady, approved: to === 'approved' });
     return { uid, status: to, ...role };
+  }
+
+  // ---------- profiles (MySpace-style), public at #/@handle ----------
+  // profiles/{uid}: the public profile; handles/{handle}: { uid }; profileMedia/{uid}: avatar + banner pictures;
+  // comments/{id}: wall comments; statsDaily/{uid}_{day}: profile views and plays
+  const handleUid = async h => (await get(`handles/${L.cleanHandle(h)}`))?.uid || null;
+
+  async function myProfile(user) {
+    const [p, u] = await Promise.all([get(`profiles/${user.uid}`), get(`users/${user.uid}`)]);
+    const top8 = [];
+    for (const uid of p?.top8 || []) { const x = await get(`profiles/${uid}`); if (x) top8.push(x.handle); }
+    const mine = await db.collection('listings').where('sellerId', '==', user.uid).get();
+    const songs = mine.docs.map(d => ({ id: d.id, ...d.data() })).filter(l => L.DIGITAL.has(l.type) && !l.deleted && l.previewKey).map(l => ({ id: l.id, title: l.title, type: l.type }));
+    return {
+      profile: p ? { ...p, top8 } : { handle: '', name: displayName(u, user), headline: '', mood: '', bio: '', links: [], theme: L.DEFAULT_THEME, top8: [], songId: null, commentsOn: true },
+      exists: !!p, songs,
+    };
+  }
+
+  async function saveMyProfile(user, data = {}) {
+    const c = L.checkProfile(data);
+    if (c.error) fail('invalid-argument', c.error);
+    const p = c.profile;
+    const old = await get(`profiles/${user.uid}`);
+    // the handle is first come, first served
+    if (old?.handle !== p.handle) {
+      await db.runTransaction(async tx => {
+        const ref = db.doc(`handles/${p.handle}`);
+        const taken = await tx.get(ref);
+        if (taken.exists && taken.data().uid !== user.uid) fail('already-exists', `@${p.handle} is taken. Try another handle.`);
+        tx.set(ref, { uid: user.uid, at: now() });
+      });
+      if (old?.handle) await db.doc(`handles/${old.handle}`).delete();
+    }
+    const top8 = [];
+    for (const h of p.top8) {
+      const uid = await handleUid(h);
+      if (!uid) fail('invalid-argument', `There’s no one called @${h} yet.`);
+      if (uid !== user.uid) top8.push(uid);
+    }
+    if (p.songId) {
+      const l = await get(`listings/${p.songId}`);
+      if (!l || l.sellerId !== user.uid || l.deleted || !L.DIGITAL.has(l.type) || !l.previewKey) fail('invalid-argument', 'Your profile song has to be one of your own beats or songs.');
+    }
+    await db.doc(`profiles/${user.uid}`).set({ ...p, top8, uid: user.uid, createdAt: old?.createdAt || now(), updatedAt: now() }, { merge: true });
+    // name and handle show on their listings too
+    await db.doc(`users/${user.uid}`).set({ displayName: p.name, updatedAt: ts() }, { merge: true });
+    const mine = await db.collection('listings').where('sellerId', '==', user.uid).get();
+    for (const d of mine.docs) if (!d.data().official) await d.ref.update({ sellerName: p.name, sellerHandle: p.handle });
+    return myProfile(user);
+  }
+
+  async function saveProfileImage(user, data = {}) {
+    const kind = String(data.kind || '');
+    const c = L.checkProfileImage(kind, data.dataUrl);
+    if (c.error) fail('invalid-argument', c.error);
+    if (!(await get(`profiles/${user.uid}`))) fail('failed-precondition', 'Save your profile first, then add pictures.');
+    await db.doc(`profileMedia/${user.uid}`).set({ [kind]: c.image }, { merge: true });
+    await db.doc(`profiles/${user.uid}`).update({ [`${kind}V`]: c.image ? now() : null });
+    return { kind, version: c.image ? now() : null };
+  }
+
+  async function profileImage(uid, kind) {
+    if (!L.PROFILE_IMAGE_MAX[kind] || !/^[A-Za-z0-9_-]{1,128}$/.test(uid)) return null;
+    const m = await get(`profileMedia/${uid}`);
+    const v = m?.[kind];
+    const hit = v && /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(v);
+    if (!hit) return null;
+    return { type: hit[1], base64: hit[2] };
+  }
+
+  const card = (uid, p, u) => ({ uid, handle: p.handle, name: p.name, avatarV: p.avatarV || null, position: u?.seller?.status === 'approved' ? u.seller.position : null });
+  async function publicProfile(handle) {
+    const uid = await handleUid(handle);
+    const p = uid && await get(`profiles/${uid}`);
+    if (!p) return null;
+    const u = await get(`users/${uid}`);
+    const seller = u?.seller?.status === 'approved' ? { type: u.seller.type, position: u.seller.position, with: u.seller.with || 'Independent', since: u.seller.approvedAt || null } : null;
+    const ls = await db.collection('listings').where('sellerId', '==', uid).get();
+    const listings = ls.docs.map(d => ({ id: d.id, ...d.data() })).filter(l => l.active && !l.official)
+      .map(({ id, title, type, price, prices, imageUrl, imageKey, previewKey, sizes, unavailable, bpm, key, genre, createdAt }) => ({ id, title, type, price, prices, imageUrl, imageKey, previewKey, sizes, unavailable, bpm, key, genre, createdAt }))
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    const top8 = [];
+    for (const t of p.top8 || []) { const x = await get(`profiles/${t}`); if (x) top8.push(card(t, x, await get(`users/${t}`))); }
+    const cs = await db.collection('comments').where('profileUid', '==', uid).get();
+    const comments = cs.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => b.createdAt - a.createdAt).slice(0, 50)
+      .map(({ id, authorUid, authorName, authorHandle, authorAvatarV, text, createdAt }) => ({ id, authorUid, authorName, authorHandle, authorAvatarV, text, createdAt }));
+    const song = p.songId ? listings.find(l => l.id === p.songId) || null : null;
+    const { handle: h, name, headline, mood, bio, links, theme, commentsOn, avatarV, bannerV, createdAt } = p;
+    return { uid, handle: h, name, headline, mood, bio, links, theme: theme || L.DEFAULT_THEME, commentsOn: commentsOn !== false, avatarV: avatarV || null, bannerV: bannerV || null, createdAt,
+      seller, listings, top8, comments, commentCount: cs.docs.length, song: song && { id: song.id, title: song.title, previewKey: song.previewKey } };
+  }
+
+  async function postComment(user, data = {}) {
+    const c = L.checkComment(data.text);
+    if (c.error) fail('invalid-argument', c.error);
+    const uid = await handleUid(data.handle);
+    const p = uid && await get(`profiles/${uid}`);
+    if (!p) fail('not-found', 'That profile doesn’t exist.');
+    if (p.commentsOn === false && uid !== user.uid) fail('failed-precondition', 'Comments are turned off on this profile.');
+    const mine = await db.collection('comments').where('authorUid', '==', user.uid).get();
+    const times = mine.docs.map(d => d.data().createdAt || 0);
+    if (times.some(t => now() - t < 20e3)) fail('resource-exhausted', 'Slow down. Wait a few seconds before commenting again.');
+    if (times.filter(t => now() - t < 864e5).length >= 50) fail('resource-exhausted', 'That’s enough comments for today.');
+    const [ap, au] = await Promise.all([get(`profiles/${user.uid}`), get(`users/${user.uid}`)]);
+    const ref = db.collection('comments').doc();
+    const doc = { profileUid: uid, authorUid: user.uid, authorName: ap?.name || displayName(au, user), authorHandle: ap?.handle || null, authorAvatarV: ap?.avatarV || null, text: c.text, createdAt: now() };
+    await ref.set(doc);
+    return { id: ref.id, ...doc };
+  }
+
+  async function deleteComment(user, data = {}) {
+    const id = String(data.id || '');
+    const c = id && await get(`comments/${id}`);
+    if (!c) fail('not-found', 'That comment is already gone.');
+    if (c.authorUid !== user.uid && c.profileUid !== user.uid && !isAdmin(user)) fail('permission-denied', 'Only the profile owner, the writer or an admin can delete this.');
+    await db.doc(`comments/${id}`).delete();
+    return { id };
+  }
+
+  // a profile view or a song play; the browser sends at most one of each per visit
+  async function hit(uid, kind) {
+    if (!['view', 'play'].includes(kind) || !/^[A-Za-z0-9_-]{1,128}$/.test(String(uid || ''))) return false;
+    if (!(await get(`profiles/${uid}`))) return false;
+    const day = L.dayKey(now());
+    await db.doc(`statsDaily/${uid}_${day}`).set({ uid, day, [kind + 's']: FieldValue.increment(1) }, { merge: true });
+    return true;
+  }
+
+  async function myStats(user, data = {}) {
+    const days = [7, 30, 90, 365].includes(Number(data.days)) ? Number(data.days) : 30;
+    const [os, hs] = await Promise.all([db.collection('orders').where('sellerId', '==', user.uid).get(), db.collection('statsDaily').where('uid', '==', user.uid).get()]);
+    return L.salesStats(os.docs.map(d => d.data()), hs.docs.map(d => d.data()), { now: now(), days });
   }
 
   // ---------- money settings ----------
@@ -234,6 +369,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     const products = await shopProducts(store);
     const seller = official ? null : await get(`users/${owner}`);
     const state = { shop: true, payoutsReady: official || !!seller?.payoutsReady, approved: official || sellerOk(seller) };
+    const sellerHandle = official ? null : (await get(`profiles/${owner}`))?.handle || null;
     const prefix = `shp_${official ? 'official' : owner}_`;
     const seen = new Set();
     let synced = 0;
@@ -249,6 +385,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
         ...m, official, listed, deleted: false,
         sellerId: official ? (store.by || null) : owner,
         sellerName: official ? 'RichGXTH' : displayName(seller, {}),
+        sellerHandle: official ? null : sellerHandle,
         active: liveFor({ listed, deleted: false, official }, state),
         updatedAt: ts(),
       };
@@ -549,6 +686,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
       ...c.listing, official, imageKey, previewKey, listed, deleted: false, shopifyVariants: vm, shopifyTitle: String(data.shopifyTitle || old?.shopifyTitle || '').slice(0, 120),
       sellerId: owner,
       sellerName: official ? 'RichGXTH' : displayName(u, owner === user.uid ? user : {}),
+      sellerHandle: official ? null : (await get(`profiles/${owner}`))?.handle || null,
       active: liveFor({ listed, deleted: false, official }, { shop: true, payoutsReady: !!u?.payoutsReady, approved: sellerOk(u) }),
       updatedAt: ts(),
     };
@@ -732,5 +870,5 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     return { ok: true };
   }
 
-  return { applySeller, sellerApplications, reviewSeller, saveSettings, publicSettings, loadSettings, syncShopify, syncAll, shopifyProducts, pushToShopify, resendToShopify, setListed, connectShopify, disconnectShopify, saveDrop, deleteDrop, me, saveProfile, connectOnboard, payoutStatus, syncAccount, saveListing, deleteListing, checkout, handleEvent, markShipped, officialOrders, downloadLink, resolveDownload, isAdmin };
+  return { myProfile, saveMyProfile, saveProfileImage, profileImage, publicProfile, postComment, deleteComment, hit, myStats, applySeller, sellerApplications, reviewSeller, saveSettings, publicSettings, loadSettings, syncShopify, syncAll, shopifyProducts, pushToShopify, resendToShopify, setListed, connectShopify, disconnectShopify, saveDrop, deleteDrop, me, saveProfile, connectOnboard, payoutStatus, syncAccount, saveListing, deleteListing, checkout, handleEvent, markShipped, officialOrders, downloadLink, resolveDownload, isAdmin };
 }

@@ -315,3 +315,133 @@ export function productFromStorefront(p = {}) {
     variants: { nodes: (p.variants || []).map(v => ({ id: `gid://shopify/ProductVariant/${v.id}`, title: v.title || 'Default Title', price: String(v.price), availableForSale: v.available !== false })) },
   };
 }
+
+// ---------- artist and fan profiles (MySpace-style) ----------
+export const RESERVED_HANDLES = new Set(['admin', 'api', 'sell', 'merch', 'beats', 'songs', 'drops', 'shows', 'cart', 'library', 'item', 'profile',
+  'community', 'roster', 'richgxth', 'rich', 'gxth', 'official', 'support', 'help', 'settings', 'me', 'login', 'signin', 'stripe', 'shopify', 'null', 'undefined']);
+export const FONTS = { hand: 'Hand-drawn', marker: 'Marker', type: 'Typewriter', gothic: 'Gothic', clean: 'Clean' };
+export const PATTERNS = { graffiti: 'Graffiti', plain: 'Plain', checker: 'Checkerboard', stars: 'Stars', drips: 'Blood drips', grid: 'Grid paper' };
+export const THEME_PRESETS = {
+  grave: { bg: '#0b0707', panel: '#160c0d', accent: '#e0242f', text: '#e9e1d6', font: 'hand', pattern: 'graffiti' },
+  emo: { bg: '#050505', panel: '#111111', accent: '#ff2a8a', text: '#f2f2f2', font: 'marker', pattern: 'checker' },
+  y2k: { bg: '#0c0a1f', panel: '#18143a', accent: '#7cf2ff', text: '#f0ecff', font: 'clean', pattern: 'stars' },
+  bloodmoon: { bg: '#1a0204', panel: '#2a0508', accent: '#ff4b2b', text: '#ffe7dc', font: 'gothic', pattern: 'drips' },
+  notebook: { bg: '#ece6d6', panel: '#f8f4ea', accent: '#b3121c', text: '#1b1414', font: 'type', pattern: 'grid' },
+};
+export const DEFAULT_THEME = THEME_PRESETS.grave;
+const HEX = /^#[0-9a-f]{6}$/;
+
+export function cleanHandle(v) { return String(v || '').trim().toLowerCase().replace(/^@/, ''); }
+export function checkHandle(v) {
+  const h = cleanHandle(v);
+  if (!h) return { error: 'Pick a handle for your profile link.' };
+  if (h.length < 3 || h.length > 24) return { error: 'Handles are 3 to 24 characters.' };
+  if (!/^[a-z0-9_.]+$/.test(h)) return { error: 'Handles can use letters, numbers, dots and underscores.' };
+  if (/^[._]|[._]$|\.\./.test(h)) return { error: 'Handles can’t start or end with a dot or underscore.' };
+  if (RESERVED_HANDLES.has(h)) return { error: `@${h} is taken.` };
+  return { handle: h };
+}
+
+function parseLinks(raw, max) {
+  const links = [];
+  for (const r of (Array.isArray(raw) ? raw : String(raw || '').split(/[\s,]+/)).slice(0, max * 2)) {
+    const t = String(r || '').trim();
+    if (!t) continue;
+    let u;
+    try { u = new URL(/^https?:\/\//i.test(t) ? t : `https://${t}`); } catch { return { error: `“${t.slice(0, 40)}” isn’t a link.` }; }
+    if (!/^https?:$/.test(u.protocol) || !u.hostname.includes('.')) return { error: `“${t.slice(0, 40)}” isn’t a link.` };
+    if (u.href.length > 200) return { error: 'One of your links is too long.' };
+    if (!links.includes(u.href)) links.push(u.href);
+  }
+  if (links.length > max) return { error: `Add up to ${max} links.` };
+  return { links };
+}
+
+export function checkTheme(t = {}) {
+  const out = { ...DEFAULT_THEME };
+  for (const k of ['bg', 'panel', 'accent', 'text']) {
+    if (t[k] === undefined) continue;
+    const v = String(t[k]).toLowerCase();
+    if (!HEX.test(v)) return { error: 'Colors must be picked from the color picker.' };
+    out[k] = v;
+  }
+  if (t.font !== undefined) { if (!FONTS[t.font]) return { error: 'Pick one of the fonts.' }; out.font = t.font; }
+  if (t.pattern !== undefined) { if (!PATTERNS[t.pattern]) return { error: 'Pick one of the backgrounds.' }; out.pattern = t.pattern; }
+  return { theme: out };
+}
+
+export function checkProfile(d = {}) {
+  const h = checkHandle(d.handle);
+  if (h.error) return h;
+  const name = clean(d.name, 40);
+  if (!name) return { error: 'Enter your name.' };
+  const headline = clean(d.headline, 80);
+  const mood = clean(d.mood, 30);
+  const bio = String(d.bio || '').replace(/\r/g, '').replace(/[\u0000-\u0009\u000b-\u001f]/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, 1000);
+  const l = parseLinks(d.links, 5);
+  if (l.error) return l;
+  const th = checkTheme(d.theme || {});
+  if (th.error) return th;
+  const top8 = [];
+  for (const raw of (Array.isArray(d.top8) ? d.top8 : String(d.top8 || '').split(/[\s,]+/))) {
+    const x = cleanHandle(raw);
+    if (!x) continue;
+    if (!/^[a-z0-9_.]{3,24}$/.test(x)) return { error: `@${x.slice(0, 24)} isn’t a handle.` };
+    if (x === h.handle) continue;
+    if (!top8.includes(x)) top8.push(x);
+  }
+  if (top8.length > 8) return { error: 'Your Top 8 can only have 8 people.' };
+  const songId = d.songId ? String(d.songId).slice(0, 64) : null;
+  return { profile: { handle: h.handle, name, headline, mood, bio, links: l.links, theme: th.theme, top8, songId, commentsOn: d.commentsOn !== false } };
+}
+
+export function checkComment(text) {
+  const t = String(text || '').replace(/\r/g, '').replace(/[\u0000-\u0009\u000b-\u001f]/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  if (!t) return { error: 'Write something first.' };
+  if (t.length > 500) return { error: 'Comments can be up to 500 characters.' };
+  return { text: t };
+}
+
+// avatar and banner are small JPEG/PNG/WebP data URLs (the browser shrinks them first)
+export const PROFILE_IMAGE_MAX = { avatar: 120_000, banner: 400_000 };
+export function checkProfileImage(kind, dataUrl) {
+  if (!PROFILE_IMAGE_MAX[kind]) return { error: 'Unknown picture.' };
+  const v = String(dataUrl || '');
+  if (!v) return { image: null };
+  if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(v)) return { error: 'That picture didn’t come through. Try a JPG or PNG.' };
+  if (v.length > PROFILE_IMAGE_MAX[kind]) return { error: 'That picture is too big. Try a smaller one.' };
+  return { image: v };
+}
+
+// ---------- sales stats ----------
+export const dayKey = ms => new Date(ms).toISOString().slice(0, 10);
+export const toMs = v => v == null ? 0 : typeof v === 'number' ? v : v.ms ?? v.toMillis?.() ?? (v instanceof Date ? v.getTime() : (Date.parse(v) || 0));
+const SOLD = new Set(['paid', 'shipped', 'fulfilled', 'delivered']);
+// orders: the seller's orders; hits: [{ day, views, plays }]. Returns daily series for the last `days` days.
+export function salesStats(orders, hits = [], { now = Date.now(), days = 30 } = {}) {
+  const end = Date.parse(dayKey(now));
+  const series = [];
+  for (let i = days - 1; i >= 0; i--) series.push({ day: dayKey(end - i * 864e5), revenue: 0, units: 0, orders: 0, views: 0, plays: 0 });
+  const at = Object.fromEntries(series.map((x, i) => [x.day, i]));
+  const best = {};
+  const all = { revenue: 0, units: 0, orders: 0 };
+  for (const o of orders) {
+    if (!SOLD.has(o.status)) continue;
+    const t = toMs(o.paidAt) || toMs(o.createdAt);
+    const net = o.split?.seller ?? ((o.total || 0) - (o.fee || 0));
+    const units = (o.lines || []).reduce((n, l) => n + (l.qty || 1), 0);
+    all.revenue += net; all.units += units; all.orders++;
+    const i = at[dayKey(t)];
+    if (i !== undefined) { series[i].revenue += net; series[i].units += units; series[i].orders++; }
+    for (const l of o.lines || []) {
+      const b = best[l.id] ||= { id: l.id, title: l.title, type: l.type, units: 0, revenue: 0 };
+      b.units += l.qty || 1;
+      b.revenue += (l.price || 0) * (l.qty || 1);
+    }
+  }
+  for (const h of hits) { const i = at[h.day]; if (i !== undefined) { series[i].views += h.views || 0; series[i].plays += h.plays || 0; } }
+  const sum = k => series.reduce((n, x) => n + x[k], 0);
+  const period = { revenue: sum('revenue'), units: sum('units'), orders: sum('orders'), views: sum('views'), plays: sum('plays') };
+  period.conversion = period.views ? period.orders / period.views : null;
+  return { days, series, period, allTime: all, best: Object.values(best).sort((a, b) => b.units - a.units || b.revenue - a.revenue).slice(0, 5) };
+}
