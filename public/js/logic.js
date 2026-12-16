@@ -1,7 +1,7 @@
 // Rules shared by the Worker and the website: fees, listing checks, cart quotes.
 // Prices are whole cents (USD).
 
-export const PLATFORM_FEE_RATE = 0.05;   // 5% on community beats, songs and merch
+export const PLATFORM_FEE_RATE = 0.15;   // 15% on community beats, songs and merch
 export const TYPES = ['merch', 'beat', 'song'];
 export const DIGITAL = new Set(['beat', 'song']);
 export const MIN_PRICE = 100;            // $1.00

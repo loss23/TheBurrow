@@ -141,7 +141,7 @@ async function home(section) {
       <div class="panel" style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px"><p class="hd" style="margin: 0; font-size: 26px">catch the next show in person</p><a href="${esc(nightdriveUrl)}" class="btn" target="_blank" rel="noopener">See shows on Nightdrive</a></div></section>
     <section class="block" style="padding-bottom: 40px"><div class="cta">${[['bill', 4, 140, 7, 0], ['coin', 18, 50, 5, -2], ['bill', 34, 120, 9, -4], ['coin', 52, 40, 6, -1], ['bill', 66, 150, 8, -6], ['coin', 82, 56, 5, -3], ['bill', 90, 110, 10, -7]].map(([f, x, w, d, dl]) => `<img class="cash" src="art/${f}.png" alt="" loading="lazy" style="left: ${x}%; width: ${w}px; animation-duration: ${d}s; animation-delay: ${dl}s">`).join('')}
       <div style="flex: 1 1 520px; min-width: 0"><h2 class="salt rough" style="margin: 0 0 12px; font-size: 40px; line-height: 1.3">sell your beats &amp; merch here</h2>
-      <p style="margin: 0; max-width: 620px; font-size: 22px" class="dim">list your stuff, get paid out through Stripe. the platform keeps a 5% fee on community beats, songs &amp; merch — official RichGXTH drops are fee-free.</p></div>
+      <p style="margin: 0; max-width: 620px; font-size: 22px" class="dim">list your stuff, get paid out through Stripe. the platform keeps a 15% fee on community beats, songs &amp; merch — official RichGXTH drops are fee-free.</p></div>
       <a href="#/sell" class="btn red" style="font-size: 22px; min-height: 56px; padding: 0 30px">Start selling</a></div></section>`);
   if (section) requestAnimationFrame(() => document.getElementById(section)?.scrollIntoView());
   view.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => { filter = b.dataset.filter; home('merch'); });
@@ -282,7 +282,7 @@ async function sell() {
     return;
   }
   view.innerHTML = wrap(`<section class="block">
-    <div class="sechead"><div><h2 class="rough">Sell</h2><p>list beats, songs and merch. you keep 95% of every sale.</p></div></div>
+    <div class="sechead"><div><h2 class="rough">Sell</h2><p>list beats, songs and merch. you keep 85% of every community sale.</p></div></div>
     <div class="stack" style="gap: 28px">
       <div class="panel"><form id="profileForm" style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end"><label style="flex: 1 1 260px">Name you sell under<input name="displayName" value="${esc(me.displayName)}" maxlength="40" required></label><button class="btn">Save name</button></form></div>
       <div class="panel" style="display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between">

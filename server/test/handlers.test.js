@@ -58,9 +58,9 @@ const LINK = { shopifyVariants: { '': 'gid://shopify/ProductVariant/31' }, shopi
 const beat = { type: 'beat', title: 'Coffin Bounce', price: 3000, bpm: 140, musicKey: 'F#m', previewKey: 'pub/sel/a.mp3', fileKey: 'priv/sel/a.wav', shopifyVariants: { '': 'gid://shopify/ProductVariant/31' } };
 const tee = { type: 'merch', title: 'Burrow Tee', price: 2500, sizes: 'S,M,L', stock: 2 };
 
-test('fee is 5% on community items and 0 on official drops', () => {
-  assert.equal(L.feeFor(3000, false), 150);
-  assert.equal(L.feeFor(3333, false), 167);
+test('fee is 15% on community items and 0 on official drops', () => {
+  assert.equal(L.feeFor(3000, false), 450);
+  assert.equal(L.feeFor(3333, false), 500);
   assert.equal(L.feeFor(3000, true), 0);
 });
 
@@ -109,14 +109,14 @@ async function liveSeller(t) {
   await t.h.syncAccount({ id: 'acct_1', details_submitted: true, charges_enabled: true, metadata: { richgxth_uid: 'sel' } });
 }
 
-test('community checkout: charged on the seller account with a 5% fee, then download unlocks', async () => {
+test('community checkout: charged on the seller account with a 15% fee, then download unlocks', async () => {
   const t = setup();
   await liveSeller(t);
   const { id } = await t.h.saveListing(seller, beat);
   const r = await t.h.checkout(buyer, { items: [{ id }] });
   const s = t.stripe.calls.sessions[0];
   assert.equal(s._account, 'acct_1');
-  assert.equal(s.payment_intent_data.application_fee_amount, 150);
+  assert.equal(s.payment_intent_data.application_fee_amount, 450);
   assert.equal(s.metadata.app, 'richgxth');
   assert.equal(s.shipping_address_collection, undefined);
   await assert.rejects(t.h.downloadLink(buyer, { listingId: id }), /Buy it first/);
@@ -305,7 +305,7 @@ test('shopify simple setup: just the store address; merch imports, Stripe takes 
   await assert.rejects(t.h.checkout(buyer, { items: [{ id: 'shp_sel_1', size: 'M' }] }), /sold out/);
   const r = await t.h.checkout(buyer, { items: [{ id: 'shp_sel_1', size: 'S' }] });
   const s = t.stripe.calls.sessions.at(-1);
-  assert.equal(s.payment_intent_data.application_fee_amount, 125); // 5%
+  assert.equal(s.payment_intent_data.application_fee_amount, 375); // 15%
   assert.equal(await t.h.handleEvent({ type: 'checkout.session.completed', account: 'acct_1', data: { object: { id: s.id, payment_status: 'paid', amount_total: 2500, metadata: s.metadata } } }), 'paid');
   assert.equal(t.shop.orders.length, 0);
   assert.equal(t.db.read(`orders/${r.orderId}`).shopify.status, 'manual');

@@ -4,7 +4,7 @@
 //
 // Payments use Stripe Connect on the shared Nightdrive Stripe account:
 //  - community items are charged on the seller's own Express account (Stripe covers losses there),
-//    with the 5% platform fee taken automatically as an application fee;
+//    with the 15% platform fee taken automatically as an application fee;
 //  - official RichGXTH drops are charged on the platform account itself, with no fee.
 // The same Stripe account also serves Nightdrive, so everything here is tagged app=richgxth and
 // events without that tag are ignored (and Nightdrive ignores ours).

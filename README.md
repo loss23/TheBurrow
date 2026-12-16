@@ -8,7 +8,7 @@ Merch, beats and songs from the underground. Fans buy, producers and artists sel
 - **Cart and checkout:** Stripe Checkout, one seller per checkout. Merch asks for a shipping address.
 - **Library:** buyers download the beats and songs they own, and track merch orders.
 - **Sell:** anyone can sign in, connect Stripe payouts, upload previews, full files and pictures, and list items. Sellers see their sales and mark merch shipped.
-- **Fees:** the platform keeps **5%** of community sales, taken automatically by Stripe. **Official RichGXTH drops** are sold by the platform itself with no fee.
+- **Fees:** the platform keeps **15%** of community sales, taken automatically by Stripe. **Official RichGXTH drops** are sold by the platform itself with no fee.
 - **Drops:** admins announce upcoming drops. The Drops page is "The Dig": a carved countdown to the next drop at the surface, then you scroll down through five layers of earth (with a depth meter) and each drop is a buried crate that bursts open when you reach it. Click the dirt to dig holes and find loot.
 
 Everything runs on **free plans**: Firebase Spark (sign-in and database), Cloudflare Workers (site, API, payments) and Cloudflare R2 (files, free up to 10 GB). It uses the **same Stripe account as Nightdrive** (Stripe Connect, Express accounts where Stripe covers losses).
@@ -102,7 +102,7 @@ npx wrangler secret put STRIPE_WEBHOOK_SECRET   # whsec_aaa,whsec_bbb
 1. Sign in, open **Sell**, set up payouts with Stripe's test details (routing `110000000`, account `000123456789`).
 2. Post a beat with a preview and a full file. It goes live once payouts are ready.
 3. In another browser, sign in as someone else, add the beat to the cart and pay with `4242 4242 4242 4242`.
-4. The beat appears in that person's **Library** with a Download button, and the sale shows under **Sell → Sales**, with the 5% fee in Stripe under **Connect → Collected fees**.
+4. The beat appears in that person's **Library** with a Download button, and the sale shows under **Sell → Sales**, with the 15% fee in Stripe under **Connect → Collected fees**.
 5. As an admin, add an upcoming drop under **Sell → Admin: upcoming drops** and check the **Drops** page.
 
 The site is also published to GitHub Pages at <https://loss23.github.io/richgxth/> on every push to `main` (set **Settings → Pages → Source** to **GitHub Actions**). The Worker address is the main one, because Stripe returns buyers there.
