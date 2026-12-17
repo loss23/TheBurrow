@@ -445,3 +445,35 @@ export function salesStats(orders, hits = [], { now = Date.now(), days = 30 } = 
   period.conversion = period.views ? period.orders / period.views : null;
   return { days, series, period, allTime: all, best: Object.values(best).sort((a, b) => b.units - a.units || b.revenue - a.revenue).slice(0, 5) };
 }
+
+// ---------- home page: Artist of the Month, trending ----------
+// months follow Chicago time, where RichGXTH is run from
+const MONTH_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit' });
+export const monthKey = ms => MONTH_FMT.format(new Date(ms)).slice(0, 7);
+export function prevMonth(key) { const [y, m] = key.split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`; }
+export function monthName(key) { const [y, m] = key.split('-').map(Number); return new Date(Date.UTC(y, m - 1, 15)).toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }); }
+
+const soldOrders = orders => orders.filter(o => SOLD.has(o.status) && (toMs(o.paidAt) || toMs(o.createdAt)));
+// most items sold by a community artist in a month (ties: more orders, then whoever got there first)
+export function leaderboard(orders, month) {
+  const by = {};
+  for (const o of soldOrders(orders)) {
+    if (o.official || !o.sellerId) continue;
+    const t = toMs(o.paidAt) || toMs(o.createdAt);
+    if (monthKey(t) !== month) continue;
+    const r = by[o.sellerId] ||= { uid: o.sellerId, units: 0, orders: 0, first: t };
+    r.units += (o.lines || []).reduce((n, l) => n + (l.qty || 1), 0);
+    r.orders++;
+    r.first = Math.min(r.first, t);
+  }
+  return Object.values(by).sort((a, b) => b.units - a.units || b.orders - a.orders || a.first - b.first);
+}
+// most units sold per item in the last `days` days
+export function trending(orders, now, days = 7) {
+  const since = now - days * 864e5, by = {};
+  for (const o of soldOrders(orders)) {
+    if ((toMs(o.paidAt) || toMs(o.createdAt)) < since) continue;
+    for (const l of o.lines || []) (by[l.id] ||= { id: l.id, units: 0 }).units += l.qty || 1;
+  }
+  return Object.values(by).sort((a, b) => b.units - a.units);
+}

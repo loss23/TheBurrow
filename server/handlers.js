@@ -225,6 +225,95 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     return L.salesStats(os.docs.map(d => d.data()), hs.docs.map(d => d.data()), { now: now(), days });
   }
 
+  // ---------- home page, roster, community ----------
+  // config/home: worked out from paid orders every hour (and on demand by an admin)
+  async function computeHome() {
+    const r = await db.collection('orders').where('status', '==', 'paid').get();
+    const orders = r.docs.map(d => d.data());
+    const month = L.monthKey(now()), last = L.prevMonth(month);
+    const home = {
+      updatedAt: now(), month, lastMonth: last,
+      winner: L.leaderboard(orders, last)[0] || null,
+      race: L.leaderboard(orders, month).slice(0, 5),
+      trending: L.trending(orders, now(), 7).slice(0, 12),
+    };
+    await db.doc('config/home').set(home);
+    return home;
+  }
+
+  // a public card for an artist (only what their profile already shows)
+  async function artistCard(uid) {
+    const [p, u] = await Promise.all([get(`profiles/${uid}`), get(`users/${uid}`)]);
+    if (!p) return null;
+    const ok = u?.seller?.status === 'approved';
+    return { uid, handle: p.handle, name: p.name, avatarV: p.avatarV || null, headline: p.headline || '',
+      type: ok ? u.seller.type : null, position: ok ? u.seller.position : null, with: ok ? (u.seller.with || 'Independent') : null, since: ok ? u.seller.approvedAt || null : null };
+  }
+
+  async function publicHome() {
+    let home = await get('config/home');
+    if (!home || now() - (home.updatedAt || 0) > 2 * 3600e3 || home.month !== L.monthKey(now())) home = await computeHome();
+    const [pick, roster] = await Promise.all([get('config/artistOfMonth'), get('config/roster')]);
+    // an admin's pick for last month wins over the count
+    const manual = pick?.month === home.lastMonth && pick.uid ? pick.uid : null;
+    const winUid = manual || home.winner?.uid || null;
+    const aotm = winUid ? await artistCard(winUid) : null;
+    const race = [];
+    for (const r of home.race) { const c = await artistCard(r.uid); if (c) race.push({ ...c, units: r.units }); }
+    const rosterCards = [];
+    for (const e of roster?.entries || []) { const c = await artistCard(e.uid); if (c) rosterCards.push(c); }
+    return {
+      month: home.month, lastMonth: home.lastMonth,
+      artistOfMonth: aotm && { ...aotm, units: manual ? null : home.winner?.units ?? null, picked: !!manual },
+      race, trending: home.trending, roster: rosterCards,
+    };
+  }
+
+  // every approved artist with a profile, for the Community page
+  async function publicArtists() {
+    const r = await db.collection('applications').where('status', '==', 'approved').get();
+    const out = [];
+    for (const d of r.docs) { const c = await artistCard(d.id); if (c?.type) out.push(c); }
+    return { artists: out.sort((a, b) => (b.since || 0) - (a.since || 0)) };
+  }
+
+  async function adminHome(user) {
+    if (!isAdmin(user)) fail('permission-denied', 'Admins only.');
+    const home = await computeHome();
+    const [pick, roster] = await Promise.all([get('config/artistOfMonth'), get('config/roster')]);
+    const lastBoard = [];
+    const r = await db.collection('orders').where('status', '==', 'paid').get();
+    for (const x of L.leaderboard(r.docs.map(d => d.data()), home.lastMonth).slice(0, 5)) { const c = await artistCard(x.uid); lastBoard.push({ uid: x.uid, handle: c?.handle || null, name: c?.name || '(no profile)', units: x.units }); }
+    const pickCard = pick?.month === home.lastMonth && pick.uid ? await artistCard(pick.uid) : null;
+    const rosterCards = [];
+    for (const e of roster?.entries || []) { const c = await artistCard(e.uid); rosterCards.push(c ? { uid: e.uid, handle: c.handle, name: c.name, position: c.position, with: c.with } : { uid: e.uid, handle: null, name: '(profile deleted)' }); }
+    return { month: home.month, lastMonth: home.lastMonth, lastBoard, pick: pickCard ? { handle: pickCard.handle, name: pickCard.name } : null, roster: rosterCards };
+  }
+
+  async function setArtistOfMonth(user, data = {}) {
+    if (!isAdmin(user)) fail('permission-denied', 'Admins only.');
+    const month = L.prevMonth(L.monthKey(now()));
+    if (!data.handle) { await db.doc('config/artistOfMonth').set({ month, uid: null, by: user.email || '', at: now() }); return { month, pick: null }; }
+    const uid = await handleUid(data.handle);
+    if (!uid) fail('invalid-argument', `There’s no one called @${L.cleanHandle(data.handle)}.`);
+    await db.doc('config/artistOfMonth').set({ month, uid, by: user.email || '', at: now() });
+    return { month, pick: L.cleanHandle(data.handle) };
+  }
+
+  async function setRoster(user, data = {}) {
+    if (!isAdmin(user)) fail('permission-denied', 'Admins only.');
+    const handles = (Array.isArray(data.handles) ? data.handles : []).map(L.cleanHandle).filter(Boolean);
+    if (handles.length > 60) fail('invalid-argument', 'The roster can have up to 60 people.');
+    const entries = [];
+    for (const h of handles) {
+      const uid = await handleUid(h);
+      if (!uid) fail('invalid-argument', `There’s no one called @${h}.`);
+      if (!entries.some(e => e.uid === uid)) entries.push({ uid });
+    }
+    await db.doc('config/roster').set({ entries, updatedAt: now(), by: user.email || '' });
+    return adminHome(user);
+  }
+
   // ---------- money settings ----------
   async function loadSettings() { return L.settingsFrom(await get('config/fees')); }
   async function saveSettings(user, data = {}) {
@@ -870,5 +959,5 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     return { ok: true };
   }
 
-  return { myProfile, saveMyProfile, saveProfileImage, profileImage, publicProfile, postComment, deleteComment, hit, myStats, applySeller, sellerApplications, reviewSeller, saveSettings, publicSettings, loadSettings, syncShopify, syncAll, shopifyProducts, pushToShopify, resendToShopify, setListed, connectShopify, disconnectShopify, saveDrop, deleteDrop, me, saveProfile, connectOnboard, payoutStatus, syncAccount, saveListing, deleteListing, checkout, handleEvent, markShipped, officialOrders, downloadLink, resolveDownload, isAdmin };
+  return { computeHome, publicHome, publicArtists, adminHome, setArtistOfMonth, setRoster, myProfile, saveMyProfile, saveProfileImage, profileImage, publicProfile, postComment, deleteComment, hit, myStats, applySeller, sellerApplications, reviewSeller, saveSettings, publicSettings, loadSettings, syncShopify, syncAll, shopifyProducts, pushToShopify, resendToShopify, setListed, connectShopify, disconnectShopify, saveDrop, deleteDrop, me, saveProfile, connectOnboard, payoutStatus, syncAccount, saveListing, deleteListing, checkout, handleEvent, markShipped, officialOrders, downloadLink, resolveDownload, isAdmin };
 }

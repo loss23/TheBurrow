@@ -489,3 +489,58 @@ test('stats: views, plays and sales by day, best sellers and conversion', async 
   assert.deepEqual(s.period, { revenue: 2550 + 4250, units: 3, orders: 2, views: 2, plays: 1, conversion: 1 });
   assert.deepEqual(s.best.map(b => [b.title, b.units]), [['Grave Tee', 2], ['Coffin Bounce', 1]]);
 });
+
+test('home: Artist of the Month by items sold last month, the race, trending, admin pick and roster', async () => {
+  const clock = Date.parse('2026-12-17T16:00:00Z');
+  const t = setup({ now: () => clock });
+  const fan = { uid: 'fan', name: 'Fan', email: 'fan@x.test', emailVerified: true };
+  const p2 = { uid: 'p2', name: 'Two', email: 'two@x.test', emailVerified: true };
+  await t.h.saveMyProfile(seller, { handle: 'gravekid', name: 'Grave Kid' });
+  await t.h.saveMyProfile(p2, { handle: 'ghost', name: 'Ghost' });
+  await t.h.saveMyProfile(fan, { handle: 'fanboy', name: 'Fan Boy' });
+  t.db.put('users/p2', { seller: { status: 'approved', type: 'producer', position: 'Producer', with: 'Grave Gang', approvedAt: 1 } });
+  t.db.put('applications/sel', { status: 'approved' });
+  t.db.put('applications/p2', { status: 'approved' });
+  const order = (id, sellerId, when, units, extra = {}) => t.db.put(`orders/${id}`, { sellerId, status: 'paid', paidAt: Date.parse(when), total: 1000, fee: 150, lines: [{ id: `${sellerId}-item`, qty: units }], ...extra });
+  // November (last month, Chicago time): Ghost sells 3 items in 2 orders, Grave Kid 4 items in 1 order
+  order('n1', 'p2', '2026-11-03T12:00:00Z', 1);
+  order('n2', 'p2', '2026-11-20T12:00:00Z', 2);
+  order('n3', 'sel', '2026-11-10T12:00:00Z', 4);
+  order('n4', 'official', '2026-11-11T12:00:00Z', 50, { official: true });
+  // just after midnight Dec 1 UTC is still Nov 30 in Chicago, so Ghost ties at 4 items and wins on more orders
+  order('n5', 'p2', '2026-12-01T03:00:00Z', 1);
+  // December so far
+  order('d1', 'sel', '2026-12-15T12:00:00Z', 4);
+  order('d2', 'p2', '2026-12-16T12:00:00Z', 1);
+  t.db.put('orders/d3', { sellerId: 'p2', status: 'pending', createdAt: clock, lines: [{ id: 'x', qty: 9 }] });
+  const home = await t.h.publicHome();
+  assert.equal(home.lastMonth, '2026-11');
+  assert.equal(home.artistOfMonth.handle, 'ghost');
+  assert.equal(home.artistOfMonth.units, 4);
+  assert.equal(home.artistOfMonth.position, 'Producer');
+  assert.deepEqual(home.race.map(r => [r.handle, r.units]), [['gravekid', 4], ['ghost', 1]]);
+  assert.deepEqual(home.trending.map(x => [x.id, x.units]), [['sel-item', 4], ['p2-item', 1]]);
+  assert.deepEqual(home.roster, []);
+  // admins can pick someone else for last month, and clear it
+  await assert.rejects(t.h.setArtistOfMonth(seller, { handle: 'gravekid' }), /Admins only/);
+  await assert.rejects(t.h.setArtistOfMonth(admin, { handle: 'nobody' }), /no one called/);
+  await t.h.setArtistOfMonth(admin, { handle: '@gravekid' });
+  const picked = await t.h.publicHome();
+  assert.equal(picked.artistOfMonth.handle, 'gravekid');
+  assert.equal(picked.artistOfMonth.picked, true);
+  await t.h.setArtistOfMonth(admin, { handle: '' });
+  assert.equal((await t.h.publicHome()).artistOfMonth.handle, 'ghost');
+  const info = await t.h.adminHome(admin);
+  assert.deepEqual(info.lastBoard.map(x => x.handle), ['ghost', 'gravekid']);
+  // the roster, in order, by handle
+  await assert.rejects(t.h.setRoster(seller, { handles: ['ghost'] }), /Admins only/);
+  await assert.rejects(t.h.setRoster(admin, { handles: ['ghost', 'nobody'] }), /no one called @nobody/);
+  const ro = await t.h.setRoster(admin, { handles: ['@ghost', 'gravekid', 'ghost'] });
+  assert.deepEqual(ro.roster.map(x => x.handle), ['ghost', 'gravekid']);
+  const r2 = (await t.h.publicHome()).roster;
+  assert.deepEqual(r2.map(x => [x.handle, x.with, x.position]), [['ghost', 'Grave Gang', 'Producer'], ['gravekid', 'Independent', 'Rapper']]);
+  // the artist directory: approved sellers with profiles only (fans aren't listed)
+  const dir = await t.h.publicArtists();
+  assert.deepEqual(dir.artists.map(a => a.handle).sort(), ['ghost', 'gravekid']);
+  assert.equal(JSON.stringify(dir).includes('@x.test'), false);
+});

@@ -15,6 +15,9 @@ import { makeStripe, verifyWebhook } from './lib/stripe-lite.js';
 
 const ACTIONS = {
   me: (h, u) => h.me(u),
+  adminHome: (h, u) => h.adminHome(u),
+  setArtistOfMonth: (h, u, d) => h.setArtistOfMonth(u, d),
+  setRoster: (h, u, d) => h.setRoster(u, d),
   myProfile: (h, u) => h.myProfile(u),
   saveMyProfile: (h, u, d) => h.saveMyProfile(u, d),
   saveProfileImage: (h, u, d) => h.saveProfileImage(u, d),
@@ -141,6 +144,12 @@ export async function handleRequest(req, env, deps) {
   }
 
   // public profile pages (no sign-in)
+  if (req.method === 'GET' && (url.pathname === '/api/home' || url.pathname === '/api/artists')) {
+    try {
+      const h = getApp().handlers;
+      return json(url.pathname === '/api/home' ? await h.publicHome() : await h.publicArtists(), 200, { ...cors, 'Cache-Control': 'public, max-age=60' });
+    } catch (e) { console.error('Public page failed', e.message); return json({ error: { code: 'internal', message: 'That didn’t load. Try again.' } }, 500, cors); }
+  }
   if (req.method === 'GET' && url.pathname === '/api/profile') {
     try {
       const p = await getApp().handlers.publicProfile(url.searchParams.get('handle') || '');
@@ -234,5 +243,7 @@ export async function handleScheduled(env, deps) {
   const app = setup(env, deps);
   const r = await app.handlers.syncAll();
   console.log('Shopify sync', JSON.stringify(r));
+  try { const h = await app.handlers.computeHome(); console.log('Home', JSON.stringify({ winner: h.winner, trending: h.trending.length })); }
+  catch (e) { console.error('Home failed', e.message); }
   return r;
 }

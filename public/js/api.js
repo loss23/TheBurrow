@@ -188,3 +188,13 @@ export async function pictureDataUrl(file, kind) {
   }
   throw new Error('That picture is too detailed to fit. Try a smaller one.');
 }
+
+// ---------- public home page data and the artist directory ----------
+async function publicGet(path) {
+  const r = await fetch(`${API}${path}`);
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.error?.message || 'That didn’t load. Try again.');
+  return body;
+}
+export const getHome = () => publicGet('/api/home');
+export const getArtists = () => publicGet('/api/artists');

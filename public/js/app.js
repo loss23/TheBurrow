@@ -1,6 +1,6 @@
 // RichGXTH web app: router, shop, cart, library, seller desk and drops.
-import { api, call, upload, shrinkImage, mediaUrl, configured, publicFees, getProfile, profileImg, sendHit, pictureDataUrl } from './api.js';
-import { money, DIGITAL, SELLER_TYPES, POSITIONS, splitFor, FONTS, PATTERNS, THEME_PRESETS, DEFAULT_THEME, cleanHandle } from './logic.js';
+import { api, call, upload, shrinkImage, mediaUrl, configured, publicFees, getProfile, profileImg, sendHit, pictureDataUrl, getHome, getArtists } from './api.js';
+import { money, DIGITAL, SELLER_TYPES, POSITIONS, splitFor, FONTS, PATTERNS, THEME_PRESETS, DEFAULT_THEME, cleanHandle, monthName } from './logic.js';
 import { nightdriveUrl } from '../firebase-config.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -118,7 +118,45 @@ document.addEventListener('click', e => { if (e.target.closest('[data-signin]'))
 const previewBanner = () => configured ? '' : `<div class="note" style="margin: 24px 0 0">Preview mode: the site isn’t connected to its database yet, so the shop is empty and sign-in is off.</div>`;
 
 // ---------- home ----------
-let filter = 'all';
+// ---------- cards used across the shop ----------
+const merchCard = l => `
+    <article class="card"><span class="tape" aria-hidden="true"></span>
+      <a href="#/item/${esc(l.id)}" class="ph" aria-label="${esc(l.title)}">${pic(l, '[NO PHOTO]')}${l.official ? '<span class="badge">OFFICIAL</span>' : ''}${soldOut(l) ? '<span class="soldout">sold out</span>' : ''}</a>
+      <h3><a href="#/item/${esc(l.id)}">${esc(l.title)}</a></h3>
+      <div class="row"><span>${l.official ? 'RichGXTH' : byLink(l)}</span><span style="color: var(--ink)">${priceLabel(l)}</span></div>
+      <a href="#/item/${esc(l.id)}" class="btn" style="width: 100%">${soldOut(l) ? 'Sold out' : 'View'}</a>
+    </article>`;
+const beatRow = l => `
+    <div class="beat">
+      <button type="button" class="play" data-play="${esc(l.id)}" data-key="${esc(l.previewKey)}" aria-label="Play preview">${ICON.play}</button>
+      <div class="who titlebox"><a href="#/item/${esc(l.id)}" class="hd" style="font-size: 22px">${esc(l.title)}</a><div class="dim" style="font-size: 18px">prod. ${byLink(l)}</div><div class="meta-sm">${[l.bpm ? l.bpm + ' BPM' : '', l.musicKey].filter(Boolean).map(esc).join(' · ')}</div></div>
+      ${WAVE}
+      <div class="meta">${[l.bpm ? l.bpm + ' BPM' : '', l.musicKey].filter(Boolean).map(esc).join(' · ') || '—'}</div>
+      <div class="price">${money(l.price)}</div>
+      <button type="button" class="btn" data-add="${esc(l.id)}">License</button>
+    </div>`;
+const songCard = l => `
+    <article class="song">
+      <div class="cover"><a href="#/item/${esc(l.id)}" style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center" aria-label="${esc(l.title)}">${imgOf(l) ? `<img src="${esc(imgOf(l))}" alt="" loading="lazy" decoding="async">` : '<span class="dim">[COVER ART]</span>'}</a>
+        <button type="button" class="play big" data-play="${esc(l.id)}" data-key="${esc(l.previewKey)}" aria-label="Play preview">${ICON.play}</button></div>
+      <h3><a href="#/item/${esc(l.id)}">${esc(l.title)}</a></h3>
+      <div class="row" style="display: flex; justify-content: space-between"><span class="dim">${l.artist ? esc(l.artist) : byLink(l)}</span><span>${money(l.price)}</span></div>
+      <button type="button" class="btn small" data-add="${esc(l.id)}">Add to cart</button>
+    </article>`;
+// any listing as a grid card (merch card, or a song-style card for beats and songs)
+const anyCard = l => l.type === 'merch' ? merchCard(l) : songCard(l);
+const artistTile = (a, extra = '') => `<a href="#/@${esc(a.handle)}" class="artist">
+    ${avatarHtml(a.uid, a.avatarV, a.name, 'mid')}
+    <span class="artist-name">${esc(a.name)}</span>
+    <span class="artist-role">${esc([a.position, a.type && SELLER_TYPES[a.type]].filter(Boolean)[0] || '')}</span>
+    ${a.with && a.with !== 'Independent' ? `<span class="artist-with">with ${esc(a.with)}</span>` : ''}${extra}</a>`;
+const wireAdds = (list) => {
+  view.querySelectorAll('[data-add]').forEach(b => b.onclick = () => { const l = list.find(x => x.id === b.dataset.add); if (l) cart.add(l); });
+  syncPlayButtons();
+};
+const sectionHead = (title, sub, link, tilt = -1.5) => `<div class="sechead"><div><h2 class="rough" style="transform: rotate(${tilt}deg)">${title}</h2>${sub ? `<p>${sub}</p>` : ''}</div>${link || ''}</div>`;
+
+// ---------- home ----------
 async function home(section) {
   const bunny = $('#bunnyArt').innerHTML;
   view.innerHTML = wrap(`${previewBanner()}
@@ -127,58 +165,132 @@ async function home(section) {
         <div class="eyebrow"><img src="art/all-seeing-eye.png" alt="" decoding="async"><a class="tag" href="#/drops">NEXT DROP — see what’s coming</a></div>
         <h1 class="title rough"><span style="transform: rotate(-4deg)">Rich</span><span class="accent" style="transform: rotate(3deg) translateY(8px)">GXTH</span></h1>
         <p style="margin: 0; max-width: 520px; font-size: 24px" class="dim">merch, beats &amp; songs from the underground, dug up straight from the grave. shows booked through Nightdrive.</p>
-        <div style="display: flex; flex-wrap: wrap; gap: 16px"><a href="#/merch" class="btn red">Shop the drop</a><a href="#/beats" class="btn">Browse beats</a></div>
+        <div style="display: flex; flex-wrap: wrap; gap: 16px"><a href="#/community/merch" class="btn red">Shop the drop</a><a href="#/community/artists" class="btn">Find artists</a></div>
       </div>
       <div class="hero-art">${bunny}<img class="sticker" src="art/explicit-sticker.png" alt="" decoding="async"></div>
     </header>`)
     + `<div class="keyband" aria-hidden="true"></div><div class="ticker" aria-hidden="true"><span>${'✕ RICHGXTH ✕ MERCH ✕ BEATS ✕ SONGS ✕ SHOWS '.repeat(8)}</span></div><div class="keyband" aria-hidden="true" style="animation-direction: reverse"></div>`
     + wrap(`
-    <section class="block" id="merch"><div class="sechead"><div><h2 class="rough" style="transform: rotate(-2deg)">Merch</h2><svg aria-hidden="true" width="220" height="18" viewBox="0 0 220 18" fill="none"><path d="M4 12 C 40 2, 80 16, 120 8 S 190 4, 216 12" stroke="#e0242f" stroke-width="4" stroke-linecap="round"></path></svg></div>
-      <div class="chips" role="group" aria-label="Filter merch">${[['all', 'All'], ['official', 'Official drops'], ['community', 'Community']].map(([k, t]) => `<button type="button" class="btn small${filter === k ? ' on' : ''}" data-filter="${k}" aria-pressed="${filter === k}">${t}</button>`).join('')}</div></div>
-      <div id="merchGrid" class="grid"><p class="dim">digging…</p></div></section>
-    <section class="block" id="beats"><div class="sechead"><div><h2 class="rough" style="transform: rotate(1.5deg)">Beats</h2><p>uploaded by producers in the scene. press play to preview.</p></div><a href="#/sell" class="btn">Upload a beat</a></div>
-      <div id="beatList" class="beats"></div></section>
-    <section class="block" id="songs"><div class="sechead"><h2 class="rough" style="transform: rotate(-1deg)">Songs</h2></div><div id="songGrid" class="grid"></div></section>
-    <section class="block" id="shows"><div class="sechead"><div><h2 class="rough" style="transform: rotate(2deg)">Shows</h2><p>tickets and dates live on Nightdrive.</p></div></div>
+    <section class="block" id="official">${sectionHead('Official drops', 'straight from RichGXTH.', '<a href="#/drops" class="btn">What’s coming</a>', -2)}<div id="officialGrid" class="grid"><p class="dim">digging…</p></div></section>
+    <section class="block" id="aotm"><div id="aotmBox"></div></section>
+    <section class="block" id="trending">${sectionHead('Trending', 'what’s selling this week.', '', 1.5)}<div id="trendGrid" class="grid"><p class="dim">digging…</p></div></section>
+    <section class="block" id="fresh">${sectionHead('New releases', 'fresh from the community.', '<a href="#/community" class="btn">See everything</a>', -1)}<div id="freshGrid" class="grid"><p class="dim">digging…</p></div></section>
+    <section class="block" id="rosterPeek"></section>
+    <section class="block" id="shows">${sectionHead('Shows', 'tickets and dates live on Nightdrive.', '', 2)}
       <div class="panel" style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px"><p class="hd" style="margin: 0; font-size: 26px">catch the next show in person</p><a href="${esc(nightdriveUrl)}" class="btn" target="_blank" rel="noopener">See shows on Nightdrive</a></div></section>
-    <section class="block" style="padding-bottom: 40px"><div class="cta">${[['bill', 4, 140, 7, 0], ['coin', 18, 50, 5, -2], ['bill', 34, 120, 9, -4], ['coin', 52, 40, 6, -1], ['bill', 66, 150, 8, -6], ['coin', 82, 56, 5, -3], ['bill', 90, 110, 10, -7]].map(([f, x, w, d, dl]) => `<img class="cash" src="art/${f}.png" alt="" loading="lazy" style="left: ${x}%; width: ${w}px; animation-duration: ${d}s; animation-delay: ${dl}s">`).join('')}
+    <section class="block" style="padding-bottom: 40px"><div class="cta">${[['bill', 4, 140, 7, 0], ['coin', 18, 50, 5, -2], ['bill', 34, 120, 9, -4], ['coin', 52, 40, 6, -1], ['bill', 66, 150, 8, -6], ['coin', 82, 56, 5, -3], ['bill', 90, 110, 10, -7]].map(([k, x, w, d, dl]) => `<img class="fall" src="art/${k === 'bill' ? 'cash-bill' : 'coin'}.png" alt="" style="left: ${x}%; width: ${w}px; animation-duration: ${d}s; animation-delay: ${dl}s" decoding="async">`).join('')}
       <div style="flex: 1 1 520px; min-width: 0"><h2 class="salt rough" style="margin: 0 0 12px; font-size: 40px; line-height: 1.3">sell your beats &amp; merch here</h2>
       <p style="margin: 0; max-width: 620px; font-size: 22px" class="dim">list your stuff, get paid out through Stripe. the platform keeps a <span data-fee>15</span>% fee on community beats, songs &amp; merch. you’ll need to be approved to sell.</p></div>
       <a href="#/sell" class="btn red" style="font-size: 22px; min-height: 56px; padding: 0 30px">Start selling</a></div></section>`);
   if (section) requestAnimationFrame(() => document.getElementById(section)?.scrollIntoView());
   showFees();
-  view.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => { filter = b.dataset.filter; home('merch'); });
-  let all = [];
-  try { all = await api.listings(); } catch (e) { toast(e.message, true); }
-  const merch = all.filter(l => l.type === 'merch' && (filter === 'all' || (filter === 'official') === !!l.official));
-  const beats = all.filter(l => l.type === 'beat'), songs = all.filter(l => l.type === 'song');
-  const empty = (what) => `<div class="empty" style="grid-column: 1 / -1">no ${what} yet. <a href="#/sell" class="accent">be the first to sell some</a>.</div>`;
-  $('#merchGrid').innerHTML = merch.length ? merch.map(l => `
-    <article class="card"><span class="tape" aria-hidden="true"></span>
-      <a href="#/item/${esc(l.id)}" class="ph" aria-label="${esc(l.title)}">${pic(l, '[NO PHOTO]')}${l.official ? '<span class="badge">OFFICIAL</span>' : ''}${soldOut(l) ? '<span class="soldout">sold out</span>' : ''}</a>
-      <h3><a href="#/item/${esc(l.id)}">${esc(l.title)}</a></h3>
-      <div class="row"><span>${byLink(l)}</span><span style="color: var(--ink)">${priceLabel(l)}</span></div>
-      <a href="#/item/${esc(l.id)}" class="btn" style="width: 100%">${soldOut(l) ? 'Sold out' : 'View'}</a>
-    </article>`).join('') : empty('merch');
-  $('#beatList').innerHTML = beats.length ? beats.map(l => `
-    <div class="beat">
-      <button type="button" class="play" data-play="${esc(l.id)}" data-key="${esc(l.previewKey)}" aria-label="Play preview">${ICON.play}</button>
-      <div class="who titlebox"><a href="#/item/${esc(l.id)}" class="hd" style="font-size: 22px">${esc(l.title)}</a><div class="dim" style="font-size: 18px">prod. ${byLink(l)}</div><div class="meta-sm">${[l.bpm ? l.bpm + ' BPM' : '', l.musicKey].filter(Boolean).map(esc).join(' · ')}</div></div>
-      ${WAVE}
-      <div class="meta">${[l.bpm ? l.bpm + ' BPM' : '', l.musicKey].filter(Boolean).map(esc).join(' · ') || '—'}</div>
-      <div class="price">${money(l.price)}</div>
-      <button type="button" class="btn" data-add="${esc(l.id)}">License</button>
-    </div>`).join('') : empty('beats');
-  $('#songGrid').innerHTML = songs.length ? songs.map(l => `
-    <article class="song">
-      <div class="cover"><a href="#/item/${esc(l.id)}" style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center" aria-label="${esc(l.title)}">${imgOf(l) ? `<img src="${esc(imgOf(l))}" alt="" loading="lazy" decoding="async">` : '[COVER ART]'}</a>
-        <button type="button" class="play big" data-play="${esc(l.id)}" data-key="${esc(l.previewKey)}" aria-label="Play preview">${ICON.play}</button></div>
-      <h3><a href="#/item/${esc(l.id)}">${esc(l.title)}</a></h3>
-      <div class="row" style="display: flex; justify-content: space-between" ><span class="dim">${l.artist ? esc(l.artist) : byLink(l)}</span><span>${money(l.price)}</span></div>
-      <button type="button" class="btn small" data-add="${esc(l.id)}">Add to cart</button>
-    </article>`).join('') : empty('songs');
-  view.querySelectorAll('[data-add]').forEach(b => b.onclick = () => cart.add(all.find(l => l.id === b.dataset.add)));
-  syncPlayButtons();
+  const [all, hd] = await Promise.all([api.listings().catch(e => { toast(e.message, true); return []; }), getHome().catch(() => null)]);
+  if (!document.getElementById('officialGrid')) return;
+  const none = (what, link = '') => `<div class="empty" style="grid-column: 1 / -1">${what}${link}</div>`;
+  const official = all.filter(l => l.official);
+  $('#officialGrid').innerHTML = official.length ? official.slice(0, 8).map(anyCard).join('') : none('no official drops out right now.', ' <a href="#/drops" class="accent">see what’s coming</a>.');
+  const byId = Object.fromEntries(all.map(l => [l.id, l]));
+  let trend = (hd?.trending || []).map(x => byId[x.id]).filter(Boolean);
+  if (trend.length < 4) trend = [...trend, ...all.filter(l => (l.sold || 0) > 0 && !trend.includes(l)).sort((a, b) => (b.sold || 0) - (a.sold || 0))].slice(0, 8);
+  $('#trendGrid').innerHTML = trend.length ? trend.slice(0, 8).map(anyCard).join('') : none('nothing’s moving yet. be the first to cop.');
+  const fresh = all.filter(l => !l.official).slice(0, 8);
+  $('#freshGrid').innerHTML = fresh.length ? fresh.map(anyCard).join('') : none('no community drops yet.', ' <a href="#/sell" class="accent">be the first to sell</a>.');
+  // Artist of the Month, or this month's race when there's no winner yet
+  const a = hd?.artistOfMonth;
+  if (a) {
+    const theirs = all.filter(l => l.sellerHandle === a.handle).slice(0, 4);
+    $('#aotmBox').innerHTML = `<div class="aotm">
+      <div class="aotm-badge" aria-hidden="true">${document.querySelector('.logo svg')?.outerHTML || ''}<span>artist of the month</span></div>
+      <div class="aotm-main"><a href="#/@${esc(a.handle)}" class="aotm-av">${avatarHtml(a.uid, a.avatarV, a.name, 'big')}</a>
+        <div><p class="aotm-month">${esc(monthName(hd.lastMonth))}</p><h2 class="rough aotm-name"><a href="#/@${esc(a.handle)}">${esc(a.name)}</a></h2>
+          <p class="dim" style="margin: 0 0 6px">${esc([a.position, a.with && a.with !== 'Independent' ? `with ${a.with}` : 'Independent'].filter(Boolean).join(' · '))}</p>
+          ${a.headline ? `<p style="margin: 0 0 8px; font-style: italic">“${esc(a.headline)}”</p>` : ''}
+          ${a.units ? `<p class="salt" style="margin: 0; font-size: 22px">${a.units} ${a.units === 1 ? 'item' : 'items'} sold last month</p>` : ''}
+          <a href="#/@${esc(a.handle)}" class="btn red" style="margin-top: 14px">See their page</a></div></div>
+      ${theirs.length ? `<div class="grid aotm-grid">${theirs.map(anyCard).join('')}</div>` : ''}</div>`;
+  } else {
+    const race = hd?.race || [];
+    $('#aotmBox').innerHTML = `${sectionHead('Artist of the Month', `whoever sells the most this month takes the crown for ${esc(hd ? monthName(hd.month) : 'this month')}.`, '', 1)}
+      ${race.length ? `<ol class="race">${race.map((r, i) => `<li>${artistTile(r, `<span class="race-n">#${i + 1} · ${r.units} sold</span>`)}</li>`).join('')}</ol>` : '<div class="empty">no sales yet this month. the crown is up for grabs.</div>'}`;
+  }
+  const roster = hd?.roster || [];
+  $('#rosterPeek').innerHTML = roster.length ? `${sectionHead('The roster', 'artists and partners down with RichGXTH.', '<a href="#/roster" class="btn">Full roster</a>', -2)}
+    <div class="artists">${roster.slice(0, 8).map(r => artistTile(r)).join('')}</div>` : '';
+  wireAdds(all);
+}
+
+// ---------- community: every artist and every item ----------
+const COMM_TABS = [['artists', 'Artists'], ['merch', 'Merch'], ['beats', 'Beats'], ['songs', 'Songs']];
+const commState = { q: '', sort: 'new', who: 'all', kind: 'all' };
+async function community(tab = 'artists') {
+  if (!COMM_TABS.some(t => t[0] === tab)) tab = 'artists';
+  const sorts = tab === 'artists' ? [['new', 'Newest'], ['name', 'A–Z']] : [['new', 'Newest'], ['best', 'Best selling'], ['low', 'Price: low to high'], ['high', 'Price: high to low']];
+  if (!sorts.some(s => s[0] === commState.sort)) commState.sort = 'new';
+  view.innerHTML = wrap(`<section class="block">
+    ${sectionHead('Community', 'every artist, producer and brand on RichGXTH, and everything they sell.', '<a href="#/roster" class="btn">The roster</a>')}
+    <nav class="tabs portal-tabs" aria-label="Community">${COMM_TABS.map(([k, v]) => `<a href="#/community/${k}" class="btn small ${k === tab ? 'red' : ''}" ${k === tab ? 'aria-current="page"' : ''}>${v}</a>`).join('')}</nav>
+    <div class="finder">
+      <label class="find-q"><span class="sr-only">Search</span><input type="search" id="q" value="${esc(commState.q)}" placeholder="${tab === 'artists' ? 'search names, crews, positions' : 'search titles and sellers'}" autocomplete="off"></label>
+      <label><span class="sr-only">Sort</span><select id="sort">${sorts.map(([k, v]) => `<option value="${k}" ${k === commState.sort ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+      ${tab === 'artists' ? `<label><span class="sr-only">Type</span><select id="kind"><option value="all">Everyone</option>${Object.entries(SELLER_TYPES).map(([k, v]) => `<option value="${k}" ${commState.kind === k ? 'selected' : ''}>${v}s</option>`).join('')}</select></label>`
+        : `<label><span class="sr-only">Seller</span><select id="who">${[['all', 'Everyone'], ['official', 'Official only'], ['community', 'Community only']].map(([k, v]) => `<option value="${k}" ${commState.who === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>`}
+    </div>
+    <p class="dim" id="count" style="margin: 12px 0" aria-live="polite"></p>
+    <div id="results"><p class="dim">digging…</p></div></section>`);
+  let rows;
+  try { rows = tab === 'artists' ? (await getArtists()).artists : (await api.listings()).filter(l => l.type === { merch: 'merch', beats: 'beat', songs: 'song' }[tab]); }
+  catch (e) { $('#results').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const box = $('#results');
+  const draw = () => {
+    const q = commState.q.trim().toLowerCase();
+    let list = rows.filter(x => !q || (tab === 'artists' ? [x.name, x.handle, x.position, x.with, x.headline] : [x.title, x.sellerName, x.artist, x.sellerHandle, x.musicKey]).some(v => String(v || '').toLowerCase().includes(q)));
+    if (tab === 'artists') {
+      if (commState.kind !== 'all') list = list.filter(a => a.type === commState.kind);
+      if (commState.sort === 'name') list = [...list].sort((a, b) => a.name.localeCompare(b.name));
+    } else {
+      if (commState.who !== 'all') list = list.filter(l => !!l.official === (commState.who === 'official'));
+      const price = l => l.type === 'merch' ? priceFor(l, (l.sizes || []).find(z => !l.unavailable?.includes(z)) || '') : l.price;
+      if (commState.sort === 'best') list = [...list].sort((a, b) => (b.sold || 0) - (a.sold || 0));
+      if (commState.sort === 'low') list = [...list].sort((a, b) => price(a) - price(b));
+      if (commState.sort === 'high') list = [...list].sort((a, b) => price(b) - price(a));
+    }
+    $('#count').textContent = `${list.length} ${tab === 'artists' ? (list.length === 1 ? 'artist' : 'artists') : (list.length === 1 ? 'item' : 'items')}${q ? ` matching “${commState.q.trim()}”` : ''}`;
+    if (!list.length) { box.innerHTML = `<div class="empty">${rows.length ? 'nothing matches. try another search.' : tab === 'artists' ? 'no approved artists yet.' : `no ${tab} yet. <a href="#/sell" class="accent">be the first to sell some</a>.`}</div>`; return; }
+    box.innerHTML = tab === 'artists' ? `<div class="artists">${list.map(a => artistTile(a)).join('')}</div>`
+      : tab === 'beats' ? `<div class="beats">${list.map(beatRow).join('')}</div>`
+      : tab === 'songs' ? `<div class="grid">${list.map(songCard).join('')}</div>` : `<div class="grid">${list.map(merchCard).join('')}</div>`;
+    if (tab !== 'artists') wireAdds(list);
+  };
+  draw();
+  let t;
+  $('#q').oninput = e => { clearTimeout(t); t = setTimeout(() => { commState.q = e.target.value; draw(); }, 150); };
+  $('#sort').onchange = e => { commState.sort = e.target.value; draw(); };
+  if ($('#who')) $('#who').onchange = e => { commState.who = e.target.value; draw(); };
+  if ($('#kind')) $('#kind').onchange = e => { commState.kind = e.target.value; draw(); };
+}
+
+// ---------- roster: who's with who ----------
+async function rosterPage() {
+  view.innerHTML = wrap(`<section class="block">${sectionHead('The roster', 'artists and partners down with RichGXTH, by crew.', '<a href="#/community" class="btn">Everyone on RichGXTH</a>')}<div id="rosterBody"><p class="dim">digging…</p></div></section>`);
+  let hd;
+  try { hd = await getHome(); } catch (e) { $('#rosterBody').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const roster = hd.roster || [];
+  if (!roster.length) { $('#rosterBody').innerHTML = '<div class="empty">the roster drops soon.</div>'; return; }
+  // keep the admin's order: crews appear in the order their first member does
+  const groups = [];
+  for (const r of roster) {
+    const k = r.with || 'Independent';
+    let g = groups.find(x => x.name === k);
+    if (!g) groups.push(g = { name: k, people: [] });
+    g.people.push(r);
+  }
+  $('#rosterBody').innerHTML = `<div class="roster-sum dim">${roster.length} on the roster · ${groups.length} ${groups.length === 1 ? 'crew' : 'crews'}</div>
+    ${groups.map((g, i) => `<div class="crew"><h3 class="crew-name rough" style="transform: rotate(${i % 2 ? 1 : -1.2}deg)">${esc(g.name)}</h3>
+      <div class="roster-list">${g.people.map(r => `<a href="#/@${esc(r.handle)}" class="roster-row">
+        ${avatarHtml(r.uid, r.avatarV, r.name, 'small')}
+        <span class="rr-name">${esc(r.name)}<small>@${esc(r.handle)}</small></span>
+        <span class="rr-pos">${esc(r.position || 'Partner')}</span>
+        <span class="rr-type dim">${esc(r.type && SELLER_TYPES[r.type].toLowerCase() !== String(r.position || '').toLowerCase() ? SELLER_TYPES[r.type] : '')}</span></a>`).join('')}</div></div>`).join('')}`;
 }
 
 // ---------- one item ----------
@@ -648,6 +760,7 @@ async function adminPage() {
       <div class="panel"><h3 class="hd" style="margin: 0 0 12px; font-size: 28px">Sellers</h3>
         <div class="tabs" id="sellerTabs" role="tablist">${['pending', 'approved', 'rejected', 'suspended'].map((t, i) => `<button type="button" class="btn small ${i ? '' : 'red'}" data-tab="${t}" role="tab" aria-selected="${!i}">${t}</button>`).join('')}</div>
         <div id="sellerList" style="margin-top: 16px"><p class="dim">digging…</p></div></div>
+      <div class="panel" id="homePanel"><h3 class="hd" style="margin: 0; font-size: 28px">Home page</h3><p class="dim">digging…</p></div>
       <div class="panel" id="moneyPanel"></div>
       <div class="panel" id="officialShopPanel"></div>
       <div class="panel"><h3 class="hd" style="margin: 0 0 6px; font-size: 26px">Upcoming drops</h3><p class="dim" style="margin: 0 0 14px">These show on the <a href="#/drops" class="accent">Drops</a> page with a countdown.</p><div id="dropAdmin"></div></div>
@@ -661,6 +774,7 @@ async function adminPage() {
   tabs.onclick = e => { const b = e.target.closest('[data-tab]'); if (b) open(b.dataset.tab); };
   open('pending');
   moneyPanel(me.settings);
+  homePanel();
   shopPanel(me, true);
   dropAdmin();
   loadSales('#officialSales', async () => (await call('officialOrders')).orders);
@@ -705,6 +819,29 @@ async function sellerList(status) {
     const rf = card.querySelector('.roleform');
     if (rf) rf.onsubmit = e => { e.preventDefault(); act(card, 'update', { type: rf.type.value, position: rf.position.value, with: rf.with.value }, e.submitter); };
   });
+}
+
+async function homePanel(info) {
+  const box = $('#homePanel');
+  if (!info) { try { info = await call('adminHome'); } catch (e) { box.innerHTML = `<p class="dim">${esc(e.message)}</p>`; return; } }
+  box.innerHTML = `<h3 class="hd" style="margin: 0 0 14px; font-size: 28px">Home page</h3>
+    <div class="admin-cols">
+      <div><h4 class="hd" style="margin: 0 0 4px; font-size: 22px">Artist of the Month: ${esc(monthName(info.lastMonth))}</h4>
+        <p class="dim" style="margin: 0 0 10px; font-size: 16px">Goes to whoever sold the most items last month. You can pick someone else.</p>
+        ${info.lastBoard.length ? `<ol class="board">${info.lastBoard.map(x => `<li><span>${x.handle ? `<a class="accent" href="#/@${esc(x.handle)}">${esc(x.name)}</a>` : esc(x.name)}</span><span class="dim">${x.units} sold</span></li>`).join('')}</ol>` : '<p class="dim">No community sales last month.</p>'}
+        <p style="margin: 10px 0">Showing: <b>${info.pick ? `${esc(info.pick.name)} (your pick)` : info.lastBoard[0] ? `${esc(info.lastBoard[0].name)} (most sales)` : 'nobody yet. The home page shows this month’s race instead.'}</b></p>
+        <form class="inline-form" id="aotmForm"><span class="handle-in"><span aria-hidden="true">@</span><input name="handle" placeholder="handle" maxlength="24" autocapitalize="off" spellcheck="false" aria-label="Pick an artist by handle"></span>
+          <button class="btn small">Pick</button>${info.pick ? '<button type="button" class="btn small" data-clear>Use most sales</button>' : ''}</form></div>
+      <div><h4 class="hd" style="margin: 0 0 4px; font-size: 22px">Roster</h4>
+        <p class="dim" style="margin: 0 0 10px; font-size: 16px">Handles, one per line, in the order they show. Who they’re with and their position come from Sellers above.</p>
+        <form id="rosterForm" class="stack" style="gap: 10px"><textarea name="handles" rows="8" autocapitalize="off" spellcheck="false" placeholder="gravekid&#10;ghost">${esc(info.roster.map(r => r.handle || '').filter(Boolean).join('\n'))}</textarea>
+          <div><button class="btn small">Save roster</button></div></form>
+        ${info.roster.length ? `<p class="dim" style="font-size: 15px; margin: 8px 0 0">${info.roster.length} on the roster.</p>` : ''}</div></div>`;
+  const af = $('#aotmForm', box);
+  af.onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { await call('setArtistOfMonth', { handle: af.handle.value }); toast('Artist of the Month set.'); homePanel(); }); };
+  box.querySelector('[data-clear]')?.addEventListener('click', e => busy(e.currentTarget, async () => { await call('setArtistOfMonth', { handle: '' }); toast('Back to most sales.'); homePanel(); }));
+  const rf = $('#rosterForm', box);
+  rf.onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { const r = await call('setRoster', { handles: rf.handles.value.split(/[\s,]+/).filter(Boolean) }); toast('Roster saved.'); homePanel(r); }); };
 }
 
 function moneyPanel(settings) {
@@ -1019,7 +1156,7 @@ async function route() {
   const [path] = location.hash.replace(/^#/, '').split('?');
   const parts = path.split('/').filter(Boolean);
   document.querySelectorAll('nav.top .links a').forEach(a => {
-    const on = a.getAttribute('href') === '#/' + (parts[0] || '');
+    const on = a.getAttribute('href') === '#/' + (['merch', 'beats', 'songs'].includes(parts[0]) ? 'community' : parts[0] || '');
     if (on) { a.setAttribute('aria-current', 'page'); a.scrollIntoView({ block: 'nearest', inline: 'center' }); } else a.removeAttribute('aria-current');
   });
   if (a11yMoved) view.focus({ preventScroll: true });
@@ -1044,7 +1181,10 @@ async function route() {
     case 'sell': await sell(); break;
     case 'admin': await adminPage(); document.title = 'Admin — RichGXTH'; return;
     case 'profile': await myProfilePage(); document.title = 'Your profile — RichGXTH'; return;
-    case 'merch': case 'beats': case 'songs': case 'shows': await home(parts[0]); break;
+    case 'shows': await home('shows'); break;
+    case 'merch': case 'beats': case 'songs': await community(parts[0]); document.title = 'Community — RichGXTH'; return;
+    case 'community': await community(parts[1]); document.title = 'Community — RichGXTH'; return;
+    case 'roster': await rosterPage(); document.title = 'Roster — RichGXTH'; return;
     default: await home();
   }
   document.title = 'RichGXTH — merch, beats & songs from the underground';
