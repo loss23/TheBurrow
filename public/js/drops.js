@@ -16,7 +16,7 @@ const parts = (at, now) => {
 
 export function renderDrops(view, api) {
   view.innerHTML = `<div class="lore-drops">
-    <div class="drops-head print-bg"><h1 class="lore-title drops-title" aria-label="Upcoming drops"><span>UPCOMING</span><span>DROPS</span></h1><div class="drips" aria-hidden="true"></div></div>
+    <h1 class="lore-title drops-title" aria-label="Upcoming drops"><span>UPCOMING</span><span>DROPS</span></h1>
     <div class="clock" id="clock" aria-live="off">
       ${['DAYS', 'HRS', 'MIN', 'SEC'].map((l, i) => `<div><b class="num" data-i="${i}">00</b><span>${l}</span></div>`).join('')}
     </div>
