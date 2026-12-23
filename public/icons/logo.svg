@@ -1,8 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect width="64" height="64" rx="12" fill="#0b0707" stroke="none"></rect>
-<path class="crown-body" d="M11 44 L 7 18 L 20 31 L 32 9 L 44 31 L 57 18 L 53 44 Z" stroke="#e9e1d6" stroke-width="2.6" fill="#0b0707"></path>
-<circle cx="7" cy="17" r="2.2" fill="#e9e1d6" stroke="none"></circle><circle cx="32" cy="8" r="2.4" fill="#e9e1d6" stroke="none"></circle><circle cx="57" cy="17" r="2.2" fill="#e9e1d6" stroke="none"></circle>
-<path d="M10 44 C 22 49, 42 49, 54 44" stroke="#e0242f" stroke-width="2.8"></path>
-<path class="logo-eyes" d="M20 34 l 5 5 M25 34 l -5 5 M39 34 l 5 5 M44 34 l -5 5" stroke="#e0242f" stroke-width="2.6"></path>
-<path class="crown-drip" d="M19 47 c 1 5 -1 8 0 12 M43 48 c 0 3 1 5 0 8" stroke="#e0242f" stroke-width="2.4"></path>
-<path d="M14 26 l 3 3 M50 26 l -3 3 M30 22 l 4 0" stroke="#5a1218" stroke-width="1.8"></path>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><rect width="64" height="64" fill="#000"/><text x="32" y="52" text-anchor="middle" font-family="Anton, Impact, 'Arial Narrow Bold', sans-serif" font-size="54" fill="#fb0286">R</text></svg>
