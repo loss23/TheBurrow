@@ -878,3 +878,53 @@ section.block + section.block::before { background: var(--pink) !important; heig
 
 .sizes .check { border-radius: 0 !important; font-family: var(--display); text-transform: uppercase; }
 .sizes .check:has(input:checked) { background: var(--pink); color: #000; }
+
+/* ---------- MM sigil + grimy print (from the REAL MAGICK / CIA tees) ---------- */
+:root { --blood: #d0101a; }
+.logo { display: inline-flex; align-items: center; gap: 10px; }
+.logo .sigil { width: 34px; height: 44px; flex: none; }
+.logo:hover .sigil path, .logo:hover .sigil g { stroke: #fff; fill-opacity: 1; }
+.foot-mark { display: flex; align-items: center; gap: 12px; }
+.foot-mark .sigil { width: 40px; height: 52px; }
+
+/* acid-wash grain over everything */
+.grain { position: fixed; inset: 0; z-index: 50; pointer-events: none; opacity: 0.16; mix-blend-mode: screen;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 .75  0 0 0 0 .85  0 0 0 2.2 -1.25'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+
+/* the printed backdrop behind big titles */
+.print-bg { position: relative; isolation: isolate; }
+.print-bg::before { content: ''; position: absolute; z-index: -1; left: 50%; top: 0; bottom: 0; width: 100vw; transform: translateX(-50%);
+  background: url(art/print/hero.jpg) center 30% / cover no-repeat; }
+.drops-head.print-bg::before { background-image: url(art/print/drops-bg.jpg); background-position: center 60%; }
+.lore-cover.print-bg { padding: 46px 0 70px; }
+.drops-head { padding: 30px 0 40px; }
+.lore-title, .drops-title { text-shadow: 0 6px 0 #000, 0 0 40px rgba(0, 0, 0, 0.7); }
+
+/* blood drips hanging off the cover */
+.drips { position: absolute; left: 50%; bottom: -54px; width: 100vw; height: 64px; transform: translateX(-50%);
+  background: url(art/print/drips.svg) 0 0 / 100% 100% no-repeat; pointer-events: none; }
+.lore-cover + * { margin-top: 40px; }
+
+/* section titles get a short red drip under them */
+.sechead h2 { position: relative; }
+.sechead h2::after { content: ''; display: block; width: min(70%, 420px); height: 26px; margin: 4px auto 0;
+  background: url(art/print/drips.svg) 0 0 / 100% 100% no-repeat; }
+
+/* red splatter accents */
+.tracklist a:hover { color: var(--blood); text-shadow: 0 0 1px #000; }
+.badge { box-shadow: 3px 3px 0 var(--blood); }
+.drop-cd.out { box-shadow: 3px 3px 0 var(--blood); }
+.btn.red:hover { background: var(--blood); border-color: var(--blood); color: #fff; }
+
+@media (max-width: 640px) {
+  .logo .sigil { width: 26px; height: 34px; }
+  .lore-cover.print-bg { padding: 24px 0 46px; }
+  .print-bg::before { background-size: 220% auto; background-position: center top; }
+  .drips { height: 40px; bottom: -34px; }
+}
+@media (forced-colors: active) { .grain, .print-bg::before, .drips { display: none; } }
+.lore-title, .drops-title { text-shadow: 0 0 40px rgba(0, 0, 0, 0.8); }
+.logo .sigil > path, .foot-mark .sigil > path { stroke-width: 6.5; }
+.sechead h2::after { height: 44px; width: min(80%, 480px); margin-top: 2px; }
+.drops-head.print-bg::before { background: linear-gradient(rgba(0,0,0,0) 72%, #000), url(art/print/drops-bg.jpg) center 60% / cover no-repeat; }
+.drops-head { margin-bottom: 50px; }

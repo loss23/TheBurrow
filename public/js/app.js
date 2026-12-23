@@ -174,7 +174,7 @@ const sectionHead = (title, sub, link) => `<div class="sechead"><div><h2>${title
 // ---------- home ----------
 async function home(section) {
   view.innerHTML = `${previewBanner() ? wrap(previewBanner()) : ''}
-    <header class="lore-cover" id="top"><h1 class="lore-title" aria-label="RichGXTH"><span>RICH</span><span>GXTH</span></h1></header>`
+    <header class="lore-cover print-bg" id="top"><h1 class="lore-title" aria-label="RichGXTH"><span>RICH</span><span>GXTH</span></h1><div class="drips" aria-hidden="true"></div></header>`
     + wrap(`
     <nav class="tracklist" aria-label="Shop">
       <p class="tracklist-title">MERCH, BEATS &amp; SONGS FROM THE UNDERGROUND</p>
