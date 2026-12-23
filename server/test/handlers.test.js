@@ -544,3 +544,67 @@ test('home: Artist of the Month by items sold last month, the race, trending, ad
   assert.deepEqual(dir.artists.map(a => a.handle).sort(), ['ghost', 'gravekid']);
   assert.equal(JSON.stringify(dir).includes('@x.test'), false);
 });
+
+test('bundles: own items only, cheaper than apart, sizes per item, library and Shopify get the items inside', async () => {
+  const t = setup();
+  await t.h.connectShopify(seller, SHOP);
+  await t.h.connectOnboard(seller);
+  await t.h.syncAccount({ id: 'acct_1', details_submitted: true, charges_enabled: true, metadata: { richgxth_uid: 'sel' } });
+  const { id: beatId } = await t.h.saveListing(seller, beat);
+  const tee = t.db.read('listings/shp_sel_1');
+  const teePrice = tee.prices?.S ?? tee.price;
+  const pack = { title: 'Starter Pack', price: 4500, description: 'tee + beat', items: ['shp_sel_1', beatId] };
+  const fan = { uid: 'fan', name: 'Fan', email: 'fan@x.test', emailVerified: true };
+  await assert.rejects(t.h.saveBundle(fan, pack), /Apply to sell first/);
+  await assert.rejects(t.h.saveBundle(seller, { ...pack, items: [beatId] }), /at least 2/);
+  await assert.rejects(t.h.saveBundle(seller, { ...pack, price: teePrice + 3000 }), /cost less/);
+  t.db.put('listings/other', { type: 'beat', title: 'Not mine', price: 1000, sellerId: 'p2', active: true });
+  await assert.rejects(t.h.saveBundle(seller, { ...pack, items: ['shp_sel_1', 'other'] }), /your own items/);
+  const { id, active } = await t.h.saveBundle(seller, pack);
+  assert.equal(active, true);
+  const b = t.db.read(`listings/${id}`);
+  assert.equal(b.type, 'bundle');
+  assert.equal(b.worth, teePrice + 3000);
+  assert.equal(b.sellerHandle, null);
+  await assert.rejects(t.h.saveBundle(seller, { ...pack, items: [id, beatId] }), /another bundle/);
+  // checkout: a size for the tee, the bundle price, the fee on the bundle price
+  await assert.rejects(t.h.checkout(buyer, { items: [{ id }] }), /Pick a size for “Grave Tee” in “Starter Pack”/);
+  await assert.rejects(t.h.checkout(buyer, { items: [{ id, sizes: { shp_sel_1: 'M' } }] }), /sold out/);
+  await assert.rejects(t.h.checkout(buyer, { items: [{ id, sizes: { shp_sel_1: 'S' } }, { id: beatId }] }), /in your cart twice/);
+  const r = await t.h.checkout(buyer, { items: [{ id, sizes: { shp_sel_1: 'S' }, qty: 3 }] });
+  const s = t.stripe.calls.sessions.at(-1);
+  assert.equal(s.line_items.length, 1);
+  assert.equal(s.line_items[0].quantity, 1); // has a beat in it, so one per order
+  assert.equal(s.line_items[0].price_data.unit_amount, 4500);
+  assert.match(s.line_items[0].price_data.product_data.name, /Starter Pack \(Grave Tee S\)/);
+  assert.equal(s.payment_intent_data.application_fee_amount, 675);
+  assert.ok(s.shipping_address_collection);
+  // paid: the beat lands in the library, sold counts go up, Shopify gets the tee and the beat
+  await t.h.handleEvent({ type: 'checkout.session.completed', account: 'acct_1', data: { object: { id: s.id, payment_status: 'paid', amount_total: 4500, metadata: s.metadata, collected_information: { shipping_details: { name: 'Fan Club', address: { line1: '1 Grave St', city: 'X', state: 'IL', postal_code: '60601', country: 'US' } } } } } });
+  assert.ok(t.db.read(`purchases/buyer_${beatId}`) || t.db.read(`purchases/${buyer.uid}_${beatId}`));
+  assert.equal(t.db.read(`listings/${id}`).sold, 1);
+  assert.equal(t.db.read(`listings/${beatId}`).sold, 1);
+  assert.equal(t.db.read('listings/shp_sel_1').sold, 1);
+  const so = t.shop.orders.at(-1).order;
+  assert.deepEqual(so.lineItems.map(x => x.variantId), ['gid://shopify/ProductVariant/11', 'gid://shopify/ProductVariant/31']);
+  assert.equal(so.lineItems.reduce((n, x) => n + Math.round(Number(x.priceSet.shopMoney.amount) * 100) * x.quantity, 0), 4500);
+  assert.equal(t.db.read(`orders/${r.orderId}`).shopify.status, 'sent');
+  // buying the bundle again: the beat is already owned
+  await assert.rejects(t.h.checkout(buyer, { items: [{ id, sizes: { shp_sel_1: 'S' } }] }), /already own “Coffin Bounce”, which is in “Starter Pack”/);
+  // a bundle whose item comes down can't be bought
+  await t.h.setListed(seller, { id: beatId, listed: false });
+  await assert.rejects(t.h.checkout(fan, { items: [{ id, sizes: { shp_sel_1: 'S' } }] }), /Something in “Starter Pack” isn’t for sale/);
+});
+
+test('earnings: every paid sale split into artist, owner and RichGXTH, with older orders estimated', async () => {
+  const t = setup();
+  t.db.put('orders/a', { status: 'paid', paidAt: Date.parse('2026-12-20T12:00:00Z'), sellerId: 'sel', sellerName: 'Grave Kid', total: 10000, fee: 1500, split: { fee: 1500, seller: 8500, owner: 150, richgxth: 1350 }, lines: [{ title: 'Tee', qty: 2 }] });
+  t.db.put('orders/b', { status: 'paid', paidAt: Date.parse('2026-12-21T12:00:00Z'), official: true, total: 10000, fee: 0, lines: [{ title: 'Crown Hoodie', qty: 1 }] });
+  t.db.put('orders/c', { status: 'paid', paidAt: Date.parse('2026-12-01T12:00:00Z'), sellerId: 'sel', sellerName: 'Grave Kid', total: 2000, fee: 100, lines: [{ title: 'Old Beat', qty: 1 }] });
+  t.db.put('orders/d', { status: 'pending', total: 999, lines: [] });
+  await assert.rejects(t.h.adminEarnings(seller), /Admins only/);
+  const e = await t.h.adminEarnings(admin);
+  assert.deepEqual(e.rows.map(r => r.id), ['b', 'a', 'c']);
+  assert.deepEqual(e.rows.map(r => [r.seller, r.owner, r.richgxth, r.estimated]), [[0, 1000, 9000, true], [8500, 150, 1350, false], [1900, 10, 90, true]]);
+  assert.equal(e.rows[1].items, '2 × Tee');
+});

@@ -15,6 +15,8 @@ import { makeStripe, verifyWebhook } from './lib/stripe-lite.js';
 
 const ACTIONS = {
   me: (h, u) => h.me(u),
+  saveBundle: (h, u, d) => h.saveBundle(u, d),
+  adminEarnings: (h, u) => h.adminEarnings(u),
   adminHome: (h, u) => h.adminHome(u),
   setArtistOfMonth: (h, u, d) => h.setArtistOfMonth(u, d),
   setRoster: (h, u, d) => h.setRoster(u, d),

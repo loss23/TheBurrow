@@ -314,6 +314,26 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     return adminHome(user);
   }
 
+  // ---------- earnings (admin): who got what from every sale ----------
+  async function adminEarnings(user) {
+    if (!isAdmin(user)) fail('permission-denied', 'Admins only.');
+    const [r, settings] = await Promise.all([db.collection('orders').where('status', '==', 'paid').get(), loadSettings()]);
+    const rows = r.docs.map(d => {
+      const o = d.data();
+      const at = L.toMs(o.paidAt) || L.toMs(o.createdAt);
+      // orders from before the split was recorded: worked out from today's settings and the fee charged
+      let split = o.split, estimated = false;
+      if (!split) {
+        estimated = true;
+        split = o.official ? L.splitFor(o.total || 0, true, settings) : (() => { const fee = o.fee || 0, owner = Math.round(fee * settings.ownerShareOfFee); return { fee, seller: (o.total || 0) - fee, owner, richgxth: fee - owner }; })();
+      }
+      return { id: d.id, at, official: !!o.official, sellerId: o.sellerId || null, sellerName: o.official ? 'RichGXTH' : o.sellerName || '',
+        items: (o.lines || []).map(l => `${l.qty > 1 ? `${l.qty} × ` : ''}${l.title}`).join(', '), total: o.total || 0,
+        seller: split.seller || 0, owner: split.owner || 0, richgxth: split.richgxth || 0, fee: split.fee || 0, estimated, shipStatus: o.shipStatus || null };
+    }).sort((a, b) => b.at - a.at);
+    return { rows: rows.slice(0, 5000), settings };
+  }
+
   // ---------- money settings ----------
   async function loadSettings() { return L.settingsFrom(await get('config/fees')); }
   async function saveSettings(user, data = {}) {
@@ -621,7 +641,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
       const store = await storeOf(claimed.official ? 'official' : claimed.sellerId);
       if (!store) throw new Error('The Shopify store isn’t connected.');
       const listings = {};
-      for (const l of claimed.lines) listings[l.id] ||= await get(`listings/${l.id}`);
+      for (const l of L.flatLines(claimed.lines)) listings[l.id] ||= await get(`listings/${l.id}`);
       const input = L.shopifyOrderInput(claimed, line => listings[line.id]?.shopifyVariants?.[line.size || ''] || null);
       const d = await shopGraphQL(store, 'mutation($order: OrderCreateOrderInput!, $options: OrderCreateOptionsInput) { orderCreate(order: $order, options: $options) { order { id name } userErrors { field message } } }',
         { order: input, options: { inventoryBehaviour: 'DECREMENT_OBEYING_POLICY', sendReceipt: false, sendFulfillmentReceipt: false } });
@@ -660,7 +680,8 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
 
   // checks live price and stock in Shopify before taking payment
   async function checkLiveStock(q, listings, owner) {
-    const ids = q.lines.map(l => listings[l.id]?.shopifyVariants?.[l.size || '']).filter(Boolean);
+    const flat = L.flatLines(q.lines);
+    const ids = flat.map(l => listings[l.id]?.shopifyVariants?.[l.size || '']).filter(Boolean);
     if (!ids.length) return;
     const store = await storeOf(owner);
     if (!store) fail('failed-precondition', 'This seller’s Shopify store isn’t connected right now.');
@@ -668,13 +689,13 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     if (store.cred) nodes = (await shopGraphQL(store, 'query($ids: [ID!]!) { nodes(ids: $ids) { ... on ProductVariant { id availableForSale price } } }', { ids })).nodes;
     else nodes = (await storefrontProducts(store.domain)).flatMap(p => p.variants.nodes);
     const live = Object.fromEntries((nodes || []).filter(Boolean).map(v => [v.id, v]));
-    for (const line of q.lines) {
+    for (const line of flat) {
       const gid = listings[line.id]?.shopifyVariants?.[line.size || ''];
       if (!gid) continue;
       const v = live[gid];
       if (!v) fail('failed-precondition', `“${line.title}” isn’t in the Shopify store anymore.`);
       if (line.type === 'merch' && !v.availableForSale) fail('failed-precondition', `“${line.title}”${line.size ? ` in ${line.size}` : ''} just sold out.`);
-      if (line.type === 'merch' && Math.round(Number(v.price) * 100) !== line.unit) fail('failed-precondition', `The price of “${line.title}” changed. Refresh and try again.`);
+      if (line.type === 'merch' && Math.round(Number(v.price) * 100) !== (line.regular ?? line.unit)) fail('failed-precondition', `The price of “${line.title}” changed. Refresh and try again.`);
     }
   }
 
@@ -786,6 +807,40 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     return { id: ref.id, active: doc.active, needsPayouts: listed && !doc.active };
   }
 
+  async function saveBundle(user, data = {}) {
+    const official = !!data.official;
+    if (official && !isAdmin(user)) fail('permission-denied', 'Only RichGXTH’s admins can make official bundles.');
+    if (!official) await requireSeller(user);
+    const id = data.id ? String(data.id) : null;
+    const old = id ? await get(`listings/${id}`) : null;
+    if (id && (!old || old.type !== 'bundle' || old.deleted)) fail('not-found', 'That bundle doesn’t exist.');
+    if (old && old.sellerId !== user.uid && !isAdmin(user)) fail('permission-denied', 'That isn’t your bundle.');
+    const owner = old ? old.sellerId : user.uid;
+    const ownerKey = (old ? old.official : official) ? 'official' : owner;
+    const comps = {};
+    for (const pid of [...new Set((Array.isArray(data.items) ? data.items : []).map(String))].slice(0, 9)) comps[pid] = await get(`listings/${pid}`);
+    const c = L.checkBundle(data, comps, ownerKey);
+    if (c.error) fail('invalid-argument', c.error);
+    const isOfficial = ownerKey === 'official';
+    const u = await get(`users/${owner}`);
+    const shop = isOfficial ? await get('config/officialShop') : u?.shopify;
+    if (!shop) fail('failed-precondition', isOfficial ? 'Connect RichGXTH’s Shopify store first.' : 'Connect your Shopify store before you list anything.');
+    const listed = data.listed !== false;
+    const first = c.bundle.parts.find(p => p.imageUrl || p.imageKey) || {};
+    const doc = {
+      ...c.bundle, official: isOfficial, listed, deleted: false, imageUrl: first.imageUrl || null, imageKey: first.imageKey || null,
+      sellerId: owner,
+      sellerName: isOfficial ? 'RichGXTH' : displayName(u, owner === user.uid ? user : {}),
+      sellerHandle: isOfficial ? null : (await get(`profiles/${owner}`))?.handle || null,
+      active: liveFor({ listed, deleted: false, official: isOfficial }, { shop: true, payoutsReady: !!u?.payoutsReady, approved: sellerOk(u) }),
+      updatedAt: ts(),
+    };
+    const ref = id ? db.doc(`listings/${id}`) : db.collection('listings').doc();
+    if (old) await ref.update(doc);
+    else await ref.set({ ...doc, sold: 0, createdAt: ts() });
+    return { id: ref.id, active: doc.active, needsPayouts: listed && !doc.active };
+  }
+
   async function deleteListing(user, data = {}) {
     const l = await get(`listings/${String(data.id || '')}`);
     if (!l) fail('not-found', 'That listing doesn’t exist.');
@@ -800,12 +855,19 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     const items = Array.isArray(data.items) ? data.items.slice(0, 30) : [];
     const ids = [...new Set(items.map(i => String(i?.id || '')).filter(Boolean))];
     const listings = {}, purchased = new Set();
-    for (const id of ids) {
+    const load = async id => {
+      if (id in listings) return listings[id];
       const l = await get(`listings/${id}`);
-      if (!l) continue;
-      listings[id] = l;
-      if (L.DIGITAL.has(l.type) && await get(`purchases/${user.uid}_${id}`)) purchased.add(id);
+      listings[id] = l || undefined;
+      if (l && L.DIGITAL.has(l.type) && await get(`purchases/${user.uid}_${id}`)) purchased.add(id);
+      return l;
+    };
+    for (const id of ids) {
+      const l = await load(id);
+      // the items inside a bundle
+      if (l?.type === 'bundle') for (const pid of (l.items || []).slice(0, 8)) await load(String(pid));
     }
+    for (const k of Object.keys(listings)) if (!listings[k]) delete listings[k];
     const settings = await loadSettings();
     const q = L.quote(items, listings, purchased, settings);
     if (q.error) fail('failed-precondition', q.error);
@@ -878,19 +940,20 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
       const s = await tx.get(ref);
       if (!s.exists) return 'missing';
       const order = s.data();
-      const ids = [...new Set(order.lines.map(l => l.id))];
+      const flat = L.flatLines(order.lines);
+      const ids = [...new Set([...order.lines.map(l => l.id), ...flat.map(l => l.id)])];
       const snaps = {};
       for (const id of ids) snaps[id] = await tx.get(db.doc(`listings/${id}`));
       for (const id of ids) {
         const snap = snaps[id];
         if (!snap.exists) continue;
-        const qty = order.lines.filter(l => l.id === id).reduce((n, l) => n + l.qty, 0);
+        const qty = [...order.lines.filter(l => l.parts && l.id === id), ...flat.filter(l => l.id === id)].reduce((n, l) => n + l.qty, 0);
         const l = snap.data();
         const upd = { sold: inc(qty) };
         if (l.type === 'merch' && l.stock != null) upd.stock = Math.max(0, Number(l.stock) - qty);
         tx.update(db.doc(`listings/${id}`), upd);
       }
-      for (const line of order.lines) {
+      for (const line of flat) {
         if (!L.DIGITAL.has(line.type)) continue;
         tx.set(db.doc(`purchases/${order.buyerId}_${line.id}`), { uid: order.buyerId, listingId: line.id, orderId: ref.id, title: line.title, type: line.type, at: ts() });
       }
@@ -959,5 +1022,5 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     return { ok: true };
   }
 
-  return { computeHome, publicHome, publicArtists, adminHome, setArtistOfMonth, setRoster, myProfile, saveMyProfile, saveProfileImage, profileImage, publicProfile, postComment, deleteComment, hit, myStats, applySeller, sellerApplications, reviewSeller, saveSettings, publicSettings, loadSettings, syncShopify, syncAll, shopifyProducts, pushToShopify, resendToShopify, setListed, connectShopify, disconnectShopify, saveDrop, deleteDrop, me, saveProfile, connectOnboard, payoutStatus, syncAccount, saveListing, deleteListing, checkout, handleEvent, markShipped, officialOrders, downloadLink, resolveDownload, isAdmin };
+  return { saveBundle, adminEarnings, computeHome, publicHome, publicArtists, adminHome, setArtistOfMonth, setRoster, myProfile, saveMyProfile, saveProfileImage, profileImage, publicProfile, postComment, deleteComment, hit, myStats, applySeller, sellerApplications, reviewSeller, saveSettings, publicSettings, loadSettings, syncShopify, syncAll, shopifyProducts, pushToShopify, resendToShopify, setListed, connectShopify, disconnectShopify, saveDrop, deleteDrop, me, saveProfile, connectOnboard, payoutStatus, syncAccount, saveListing, deleteListing, checkout, handleEvent, markShipped, officialOrders, downloadLink, resolveDownload, isAdmin };
 }

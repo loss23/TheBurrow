@@ -137,6 +137,14 @@ export function quote(items, listings, purchased = new Set(), settings = DEFAULT
     const key = l.official ? 'official' : l.sellerId;
     if (seller && seller !== key) return { error: 'Check out one seller at a time.' };
     seller = key;
+    if (l.type === 'bundle') {
+      const b = bundleLine(l, it, listings, purchased, key);
+      if (b.error) return b;
+      const same = lines.find(x => x.id === l.id && x.size === b.line.size);
+      if (same) { if (b.line.parts.some(p => DIGITAL.has(p.type))) continue; same.qty += b.line.qty; }
+      else lines.push(b.line);
+      continue;
+    }
     const digital = DIGITAL.has(l.type);
     if (digital && purchased.has(l.id)) return { error: `You already own “${l.title}”. It’s in your library.` };
     const qty = digital ? 1 : Math.floor(Number(it.qty) || 1);
@@ -153,21 +161,30 @@ export function quote(items, listings, purchased = new Set(), settings = DEFAULT
     else lines.push({ id: l.id, type: l.type, title: l.title, unit, qty, size });
   }
   if (!lines.length) return { error: 'Your cart is empty.' };
-  // stock check after merging duplicate lines
+  const flat = flatLines(lines);
+  // a beat or song can only be bought once, even when it's also inside a bundle
+  const seen = new Set();
+  for (const x of flat) {
+    if (!DIGITAL.has(x.type)) continue;
+    if (seen.has(x.id)) return { error: `“${x.title}” is in your cart twice (once in a bundle). Remove one.` };
+    seen.add(x.id);
+  }
+  // stock check after merging duplicate lines (items inside bundles count too)
   const want = {};
-  for (const x of lines) if (x.type === 'merch') want[x.id] = (want[x.id] || 0) + x.qty;
+  for (const x of flat) if (x.type === 'merch') want[x.id] = (want[x.id] || 0) + x.qty;
   for (const [id, n] of Object.entries(want)) {
     const s = listings[id].stock;
     if (s != null && n > s) return { error: s ? `Only ${s} left of “${listings[id].title}”.` : `“${listings[id].title}” is sold out.` };
   }
   const first = listings[lines[0].id];
   const total = lines.reduce((n, x) => n + x.unit * x.qty, 0);
+  const shipping = flat.some(x => x.type === 'merch');
   return {
     lines, total,
     official: !!first.official,
     sellerId: first.official ? null : first.sellerId,
     sellerName: first.official ? 'RichGXTH' : first.sellerName || '',
-    shipping: lines.some(x => x.type === 'merch'),
+    shipping,
     ...(() => { const sp = splitFor(total, !!first.official, settings); return { fee: sp.fee, split: sp }; })(),
   };
 }
@@ -238,6 +255,7 @@ export function checkVariantMap(m) {
 
 // Stripe address + RichGXTH order -> Shopify orderCreate input.
 export function shopifyOrderInput(order, variantFor) {
+  order = { ...order, lines: flatLines(order.lines) };
   const usd = n => ({ shopMoney: { amount: (n / 100).toFixed(2), currencyCode: 'USD' } });
   const [firstName, ...rest] = String(order.shipping?.name || order.buyerName || '').trim().split(/\s+/);
   const a = order.shipping?.address || {};
@@ -476,4 +494,65 @@ export function trending(orders, now, days = 7) {
     for (const l of o.lines || []) (by[l.id] ||= { id: l.id, units: 0 }).units += l.qty || 1;
   }
   return Object.values(by).sort((a, b) => b.units - a.units);
+}
+
+// ---------- bundles: a seller's own items at one price ----------
+// cart lines with bundles opened up into the items inside them (qty multiplied, each part's share of the price as unit)
+export const flatLines = lines => lines.flatMap(l => l.parts ? l.parts.map(p => ({ ...p, qty: (p.qty || 1) * l.qty })) : [l]);
+
+// splits a bundle price across its items in proportion to their regular prices (cents add up exactly)
+export function allocate(price, regulars) {
+  const sum = regulars.reduce((n, r) => n + r, 0) || 1;
+  const out = regulars.map(r => Math.floor(price * r / sum));
+  let left = price - out.reduce((n, x) => n + x, 0);
+  for (let i = 0; left > 0; i = (i + 1) % out.length, left--) out[i]++;
+  return out;
+}
+
+function bundleLine(l, it, listings, purchased, key) {
+  const parts = [];
+  for (const pid of l.items || []) {
+    const p = listings[pid];
+    if (!p || !p.active || p.type === 'bundle' || (p.official ? 'official' : p.sellerId) !== key) return { error: `Something in “${l.title}” isn’t for sale anymore. Remove it and try again.` };
+    if (DIGITAL.has(p.type) && purchased.has(p.id)) return { error: `You already own “${p.title}”, which is in “${l.title}”.` };
+    let size = '';
+    if (p.type === 'merch' && p.sizes?.length) {
+      size = String(it.sizes?.[pid] || '');
+      if (!p.sizes.includes(size)) return { error: `Pick a size for “${p.title}” in “${l.title}”.` };
+    }
+    if (p.unavailable?.includes(size)) return { error: `“${p.title}”${size ? ` in ${size}` : ''} is sold out, so “${l.title}” can’t be bought right now.` };
+    parts.push({ id: p.id, type: p.type, title: p.title, size, regular: p.prices?.[size] ?? p.price, qty: 1 });
+  }
+  if (parts.length < 2) return { error: `Something in “${l.title}” isn’t for sale anymore. Remove it and try again.` };
+  const units = allocate(l.price, parts.map(p => p.regular));
+  parts.forEach((p, i) => { p.unit = units[i]; });
+  // bundles with a beat or song in them are one per order (you can only own a beat once)
+  const merch = parts.some(p => p.type === 'merch') && !parts.some(p => DIGITAL.has(p.type));
+  const qty = merch ? Math.floor(Number(it.qty) || 1) : 1;
+  if (qty < 1 || qty > 20) return { error: 'Quantity must be between 1 and 20.' };
+  const size = parts.filter(p => p.size).map(p => `${p.title} ${p.size}`).join(', ');
+  return { line: { id: l.id, type: 'bundle', title: l.title, unit: l.price, qty, size, parts } };
+}
+
+// owner: 'official' or the seller's uid; comps: { id: listing }
+export function checkBundle(d = {}, comps = {}, owner) {
+  const title = clean(d.title, 80);
+  if (!title) return { error: 'Give the bundle a name.' };
+  const price = Math.round(Number(d.price));
+  if (!Number.isFinite(price) || price < MIN_PRICE || price > MAX_PRICE) return { error: `Price must be between ${money(MIN_PRICE)} and ${money(MAX_PRICE)}.` };
+  const ids = [...new Set((Array.isArray(d.items) ? d.items : []).map(String))];
+  if (ids.length < 2) return { error: 'Pick at least 2 items for the bundle.' };
+  if (ids.length > 8) return { error: 'A bundle can have up to 8 items.' };
+  const parts = [];
+  for (const id of ids) {
+    const p = comps[id];
+    if (!p || p.deleted) return { error: 'One of those items doesn’t exist anymore.' };
+    if ((p.official ? 'official' : p.sellerId) !== owner) return { error: 'A bundle can only have your own items.' };
+    if (p.type === 'bundle') return { error: 'A bundle can’t have another bundle in it.' };
+    const regular = p.type === 'merch' && p.prices ? Math.min(...Object.values(p.prices)) : p.price;
+    parts.push({ id, type: p.type, title: p.title, imageUrl: p.imageUrl || null, imageKey: p.imageKey || null, previewKey: p.previewKey || null, sizes: p.sizes || [], price: regular });
+  }
+  const worth = parts.reduce((n, p) => n + p.price, 0);
+  if (price >= worth) return { error: `A bundle has to cost less than buying the items on their own (${money(worth)}).` };
+  return { bundle: { type: 'bundle', title, price, description: clean(d.description, 1000), items: ids, parts, worth } };
 }

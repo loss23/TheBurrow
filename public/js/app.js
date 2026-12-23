@@ -25,12 +25,13 @@ const CART = 'richgxth-cart';
 const cart = {
   get: () => { try { return JSON.parse(localStorage.getItem(CART)) || []; } catch { return []; } },
   set(items) { try { localStorage.setItem(CART, JSON.stringify(items)); } catch {} $('#cartCount').textContent = items.reduce((n, i) => n + i.qty, 0); },
-  add(l, size = '', qty = 1) {
+  add(l, size = '', qty = 1, sizes = null) {
     const items = cart.get();
     const same = items.find(i => i.id === l.id && i.size === size);
-    if (same && DIGITAL.has(l.type)) { toast('That’s already in your cart.'); return; }
+    const oneOnly = DIGITAL.has(l.type) || (l.type === 'bundle' && (l.parts || []).some(p => DIGITAL.has(p.type)));
+    if (same && oneOnly) { toast('That’s already in your cart.'); return; }
     if (same) same.qty = Math.min(20, same.qty + qty);
-    else items.push({ id: l.id, size, qty, title: l.title, price: priceFor(l, size), type: l.type, imageKey: l.imageKey || null, seller: l.official ? 'official' : l.sellerId, sellerName: l.official ? 'RichGXTH' : l.sellerName });
+    else items.push({ id: l.id, size, qty: oneOnly ? 1 : qty, title: l.title, price: priceFor(l, size), type: l.type, imageKey: l.imageKey || null, seller: l.official ? 'official' : l.sellerId, sellerName: l.official ? 'RichGXTH' : l.sellerName, ...(sizes ? { sizes } : {}) });
     cart.set(items); toast(`Added “${l.title}” to your cart.`);
     const c = $('#cartCount'); c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump');
   },
@@ -143,8 +144,22 @@ const songCard = l => `
       <div class="row" style="display: flex; justify-content: space-between"><span class="dim">${l.artist ? esc(l.artist) : byLink(l)}</span><span>${money(l.price)}</span></div>
       <button type="button" class="btn small" data-add="${esc(l.id)}">Add to cart</button>
     </article>`;
-// any listing as a grid card (merch card, or a song-style card for beats and songs)
-const anyCard = l => l.type === 'merch' ? merchCard(l) : songCard(l);
+const bundleCard = l => {
+  const imgs = (l.parts || []).map(imgOf).filter(Boolean).slice(0, 4);
+  const save = (l.worth || 0) - l.price;
+  return `
+    <article class="card bundle-card"><span class="tape" aria-hidden="true"></span>
+      <a href="#/item/${esc(l.id)}" class="ph collage c${Math.max(1, imgs.length)}" aria-label="${esc(l.title)}">${imgs.length ? imgs.map(u => `<img src="${esc(u)}" alt="" loading="lazy" decoding="async">`).join('') : `${X}<span style="position: relative; background: #0f0909; padding: 2px 8px">[BUNDLE]</span>`}
+        <span class="badge">${l.official ? 'OFFICIAL ' : ''}BUNDLE</span>${save > 0 ? `<span class="save">save ${money(save)}</span>` : ''}</a>
+      <h3><a href="#/item/${esc(l.id)}">${esc(l.title)}</a></h3>
+      <div class="row"><span>${l.official ? 'RichGXTH' : byLink(l)} · ${(l.items || []).length} items</span><span style="color: var(--ink)">${money(l.price)}</span></div>
+      <a href="#/item/${esc(l.id)}" class="btn" style="width: 100%">View bundle</a>
+    </article>`;
+};
+// any listing as a grid card (merch card, bundle card, or a song-style card for beats and songs)
+const anyCard = l => l.type === 'merch' ? merchCard(l) : l.type === 'bundle' ? bundleCard(l) : songCard(l);
+// a bundle only shows while every item in it is still for sale
+const sellable = all => { const live = new Set(all.map(l => l.id)); return all.filter(l => l.type !== 'bundle' || (l.items || []).every(id => live.has(id))); };
 const artistTile = (a, extra = '') => `<a href="#/@${esc(a.handle)}" class="artist">
     ${avatarHtml(a.uid, a.avatarV, a.name, 'mid')}
     <span class="artist-name">${esc(a.name)}</span>
@@ -184,7 +199,8 @@ async function home(section) {
       <a href="#/sell" class="btn red" style="font-size: 22px; min-height: 56px; padding: 0 30px">Start selling</a></div></section>`);
   if (section) requestAnimationFrame(() => document.getElementById(section)?.scrollIntoView());
   showFees();
-  const [all, hd] = await Promise.all([api.listings().catch(e => { toast(e.message, true); return []; }), getHome().catch(() => null)]);
+  const [rawAll, hd] = await Promise.all([api.listings().catch(e => { toast(e.message, true); return []; }), getHome().catch(() => null)]);
+  const all = sellable(rawAll);
   if (!document.getElementById('officialGrid')) return;
   const none = (what, link = '') => `<div class="empty" style="grid-column: 1 / -1">${what}${link}</div>`;
   const official = all.filter(l => l.official);
@@ -220,7 +236,7 @@ async function home(section) {
 }
 
 // ---------- community: every artist and every item ----------
-const COMM_TABS = [['artists', 'Artists'], ['merch', 'Merch'], ['beats', 'Beats'], ['songs', 'Songs']];
+const COMM_TABS = [['artists', 'Artists'], ['merch', 'Merch'], ['beats', 'Beats'], ['songs', 'Songs'], ['bundles', 'Bundles']];
 const commState = { q: '', sort: 'new', who: 'all', kind: 'all' };
 async function community(tab = 'artists') {
   if (!COMM_TABS.some(t => t[0] === tab)) tab = 'artists';
@@ -238,7 +254,7 @@ async function community(tab = 'artists') {
     <p class="dim" id="count" style="margin: 12px 0" aria-live="polite"></p>
     <div id="results"><p class="dim">digging…</p></div></section>`);
   let rows;
-  try { rows = tab === 'artists' ? (await getArtists()).artists : (await api.listings()).filter(l => l.type === { merch: 'merch', beats: 'beat', songs: 'song' }[tab]); }
+  try { rows = tab === 'artists' ? (await getArtists()).artists : sellable(await api.listings()).filter(l => l.type === { merch: 'merch', beats: 'beat', songs: 'song', bundles: 'bundle' }[tab]); }
   catch (e) { $('#results').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const box = $('#results');
   const draw = () => {
@@ -258,7 +274,7 @@ async function community(tab = 'artists') {
     if (!list.length) { box.innerHTML = `<div class="empty">${rows.length ? 'nothing matches. try another search.' : tab === 'artists' ? 'no approved artists yet.' : `no ${tab} yet. <a href="#/sell" class="accent">be the first to sell some</a>.`}</div>`; return; }
     box.innerHTML = tab === 'artists' ? `<div class="artists">${list.map(a => artistTile(a)).join('')}</div>`
       : tab === 'beats' ? `<div class="beats">${list.map(beatRow).join('')}</div>`
-      : tab === 'songs' ? `<div class="grid">${list.map(songCard).join('')}</div>` : `<div class="grid">${list.map(merchCard).join('')}</div>`;
+      : tab === 'songs' ? `<div class="grid">${list.map(songCard).join('')}</div>` : tab === 'bundles' ? `<div class="grid">${list.map(bundleCard).join('')}</div>` : `<div class="grid">${list.map(merchCard).join('')}</div>`;
     if (tab !== 'artists') wireAdds(list);
   };
   draw();
@@ -297,6 +313,7 @@ async function rosterPage() {
 async function item(id) {
   view.innerHTML = wrap('<section class="block"><p class="dim">digging…</p></section>');
   const l = await api.listing(id).catch(() => null);
+  if (l && !l.deleted && l.type === 'bundle') { await bundlePage(l); return; }
   if (!l || l.deleted) { view.innerHTML = wrap('<section class="block"><div class="empty">that one’s gone. <a href="#/" class="accent">back to the shop</a></div></section>'); return; }
   const owned = api.user && DIGITAL.has(l.type) ? (await api.myPurchases().catch(() => [])).some(p => p.listingId === id) : false;
   const digital = DIGITAL.has(l.type);
@@ -320,6 +337,44 @@ async function item(id) {
   syncPlayButtons();
 }
 
+async function bundlePage(l) {
+  const all = await api.listings().catch(() => []);
+  const byId = Object.fromEntries(all.map(x => [x.id, x]));
+  const parts = (l.items || []).map(id => byId[id] || null);
+  const ok = l.active && parts.every(Boolean);
+  const owned = api.user ? new Set((await api.myPurchases().catch(() => [])).map(p => p.listingId)) : new Set();
+  const ownedPart = parts.find(p => p && DIGITAL.has(p.type) && owned.has(p.id));
+  const merch = parts.filter(p => p?.type === 'merch' && p.sizes?.length);
+  const oneOnly = parts.some(p => p && DIGITAL.has(p.type));
+  const save = (l.worth || 0) - l.price;
+  view.innerHTML = wrap(`<div class="item">
+    <div class="art"><div class="ph collage c${Math.min(4, Math.max(1, parts.filter(p => p && imgOf(p)).length))}" style="border-style: solid">${parts.filter(p => p && imgOf(p)).slice(0, 4).map(p => `<img src="${esc(imgOf(p))}" alt="" decoding="async">`).join('') || pic(l, '[BUNDLE]')}<span class="badge">${l.official ? 'OFFICIAL ' : ''}BUNDLE</span></div></div>
+    <div class="info">
+      <p class="dim" style="margin: 0">bundle · ${(l.items || []).length} items · by ${l.official ? 'RichGXTH' : byLink(l)}</p>
+      <h1 class="rough">${esc(l.title)}</h1>
+      <div style="display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap"><div class="price-big">${money(l.price)}</div>${save > 0 ? `<span class="dim" style="text-decoration: line-through">${money(l.worth)}</span><span class="save-inline">save ${money(save)}</span>` : ''}</div>
+      ${l.description ? `<p style="margin: 0; white-space: pre-line">${esc(l.description)}</p>` : ''}
+      <div class="bundle-parts"><h2 class="hd" style="margin: 0 0 6px; font-size: 22px">What’s inside</h2>
+        ${(l.items || []).map((id, i) => { const p = parts[i]; const snap = (l.parts || []).find(x => x.id === id) || {}; return `<div class="bp">
+          ${p?.previewKey ? `<button type="button" class="play" data-play="${esc(p.id)}" data-key="${esc(p.previewKey)}" aria-label="Play preview">${ICON.play}</button>` : `<span class="bp-img">${imgOf(p || snap) ? `<img src="${esc(imgOf(p || snap))}" alt="" loading="lazy">` : ''}</span>`}
+          <div class="bp-t">${p ? `<a href="#/item/${esc(p.id)}">${esc(p.title)}</a>` : `<span>${esc(snap.title || 'Item')}</span> <span class="pill off">not for sale</span>`}<div class="dim">${esc((p || snap).type || '')}${p ? ` · ${priceLabel(p)} on its own` : ''}${p && owned.has(p.id) ? ' · <b>you own this</b>' : ''}</div></div>
+          ${p?.type === 'merch' && p.sizes?.length ? `<label class="bp-size">Size<select data-size="${esc(p.id)}"><option value="">Pick</option>${p.sizes.map(z => `<option ${p.unavailable?.includes(z) ? 'disabled' : ''}>${esc(z)}</option>`).join('')}</select></label>` : ''}</div>`; }).join('')}</div>
+      ${!ok ? '<p class="note">Not for sale right now: something inside it isn’t available.</p>' : ownedPart ? `<p class="note">You already own “${esc(ownedPart.title)}”, which is in this bundle.</p>` : `
+        ${merch.length && !oneOnly ? '<label style="max-width: 140px">Quantity<input type="number" id="qty" min="1" max="20" value="1"></label>' : ''}
+        <button type="button" class="btn red" id="addBtn" style="align-self: flex-start">Add bundle to cart</button>`}
+    </div></div>`);
+  $('#addBtn')?.addEventListener('click', () => {
+    const sizes = {};
+    for (const sel of view.querySelectorAll('[data-size]')) {
+      if (!sel.value) { toast(`Pick a size for “${byId[sel.dataset.size].title}”.`, true); sel.focus(); return; }
+      sizes[sel.dataset.size] = sel.value;
+    }
+    const label = merch.map(p => `${p.title} ${sizes[p.id]}`).join(', ');
+    cart.add(l, label, Math.max(1, Math.min(20, Number($('#qty')?.value) || 1)), Object.keys(sizes).length ? sizes : null);
+  });
+  syncPlayButtons();
+}
+
 // ---------- cart ----------
 function cartView() {
   const items = cart.get();
@@ -339,7 +394,7 @@ function cartView() {
   view.querySelectorAll('[data-checkout]').forEach(b => b.onclick = () => {
     if (!api.user) { openSignIn(); return; }
     busy(b, async () => {
-      const mine = cart.get().filter(it => it.seller === b.dataset.checkout).map(({ id, qty, size }) => ({ id, qty, size }));
+      const mine = cart.get().filter(it => it.seller === b.dataset.checkout).map(({ id, qty, size, sizes }) => ({ id, qty, size, ...(sizes ? { sizes } : {}) }));
       const r = await call('checkout', { items: mine });
       sessionStorage.setItem('richgxth-paying', b.dataset.checkout);
       location.href = r.url;
@@ -411,8 +466,10 @@ async function sell() {
   const body = $('#tabBody');
   if (tab === 'listings') {
     body.innerHTML = `<div class="panel"><h3 class="hd" style="margin: 0 0 16px; font-size: 26px" id="formTitle">New listing</h3><div id="listingForm"></div></div>
+      <div class="panel" id="bundleForm"></div>
       <div><h3 class="hd" style="font-size: 30px; margin: 16px 0 4px">Your listings</h3><div id="mine"><p class="dim">digging…</p></div></div>`;
     listingForm(me, null);
+    bundleForm(me, null);
     loadMine(me);
   } else if (tab === 'orders') {
     body.innerHTML = `<div><h3 class="hd" style="font-size: 30px; margin: 0 0 4px">Orders</h3><p class="dim" style="margin: 0 0 12px">Mark merch shipped once it’s in the mail.</p><div id="sales"></div></div>`;
@@ -754,30 +811,97 @@ async function adminPage() {
   if (!api.user) { view.innerHTML = needSignIn('use the admin page'); return; }
   const me = api.profile || await api.refreshProfile();
   if (!me?.isAdmin) { view.innerHTML = wrap(`<section class="block"><div class="empty"><p class="salt" style="font-size: 24px; color: var(--ink)">admins only</p><a href="#/" class="btn">Go home</a></div></section>`); return; }
+  const TABS = [['sellers', 'Sellers'], ['earnings', 'Earnings'], ['home', 'Home page'], ['money', 'Money'], ['store', 'Official store']];
+  const want = location.hash.split('?')[0].split('/')[2];
+  const tab = TABS.some(t => t[0] === want) ? want : 'sellers';
   view.innerHTML = wrap(`<section class="block">
-    <div class="sechead"><div><h2 class="rough">Admin</h2><p>sellers, money, the official store and drops.</p></div><a href="#/sell" class="btn">Seller desk</a></div>
-    <div class="stack" style="gap: 28px">
-      <div class="panel"><h3 class="hd" style="margin: 0 0 12px; font-size: 28px">Sellers</h3>
-        <div class="tabs" id="sellerTabs" role="tablist">${['pending', 'approved', 'rejected', 'suspended'].map((t, i) => `<button type="button" class="btn small ${i ? '' : 'red'}" data-tab="${t}" role="tab" aria-selected="${!i}">${t}</button>`).join('')}</div>
-        <div id="sellerList" style="margin-top: 16px"><p class="dim">digging…</p></div></div>
-      <div class="panel" id="homePanel"><h3 class="hd" style="margin: 0; font-size: 28px">Home page</h3><p class="dim">digging…</p></div>
-      <div class="panel" id="moneyPanel"></div>
-      <div class="panel" id="officialShopPanel"></div>
+    <div class="sechead"><div><h2 class="rough">Admin</h2><p>sellers, money, the home page, the official store and drops.</p></div><a href="#/sell" class="btn">Seller desk</a></div>
+    <nav class="tabs portal-tabs" aria-label="Admin">${TABS.map(([k, v]) => `<a href="#/admin/${k}" class="btn small ${k === tab ? 'red' : ''}" ${k === tab ? 'aria-current="page"' : ''}>${v}</a>`).join('')}</nav>
+    <div class="stack" style="gap: 28px; margin-top: 22px" id="adminBody"></div></section>`);
+  const body = $('#adminBody');
+  if (tab === 'sellers') {
+    body.innerHTML = `<div class="panel"><h3 class="hd" style="margin: 0 0 12px; font-size: 28px">Sellers</h3>
+      <div class="tabs" id="sellerTabs" role="tablist">${['pending', 'approved', 'rejected', 'suspended'].map((t, i) => `<button type="button" class="btn small ${i ? '' : 'red'}" data-tab="${t}" role="tab" aria-selected="${!i}">${t}</button>`).join('')}</div>
+      <div id="sellerList" style="margin-top: 16px"><p class="dim">digging…</p></div></div>`;
+    const tabs = $('#sellerTabs');
+    const open = t => {
+      tabs.querySelectorAll('[data-tab]').forEach(b => { const on = b.dataset.tab === t; b.classList.toggle('red', on); b.setAttribute('aria-selected', String(on)); });
+      sellerList(t);
+    };
+    tabs.onclick = e => { const b = e.target.closest('[data-tab]'); if (b) open(b.dataset.tab); };
+    open('pending');
+  } else if (tab === 'earnings') {
+    body.innerHTML = '<div id="earnings"><p class="dim">digging…</p></div>';
+    earningsPage($('#earnings'));
+  } else if (tab === 'home') {
+    body.innerHTML = '<div class="panel" id="homePanel"><h3 class="hd" style="margin: 0; font-size: 28px">Home page</h3><p class="dim">digging…</p></div>';
+    homePanel();
+  } else if (tab === 'money') {
+    body.innerHTML = '<div class="panel" id="moneyPanel"></div>';
+    moneyPanel(me.settings);
+  } else {
+    body.innerHTML = `<div class="panel" id="officialShopPanel"></div>
       <div class="panel"><h3 class="hd" style="margin: 0 0 6px; font-size: 26px">Upcoming drops</h3><p class="dim" style="margin: 0 0 14px">These show on the <a href="#/drops" class="accent">Drops</a> page with a countdown.</p><div id="dropAdmin"></div></div>
-      <div><h3 class="hd" style="font-size: 30px; margin: 16px 0 4px">Official orders</h3><div id="officialSales"></div></div>
-    </div></section>`);
-  const tabs = $('#sellerTabs');
-  const open = tab => {
-    tabs.querySelectorAll('[data-tab]').forEach(b => { const on = b.dataset.tab === tab; b.classList.toggle('red', on); b.setAttribute('aria-selected', String(on)); });
-    sellerList(tab);
-  };
-  tabs.onclick = e => { const b = e.target.closest('[data-tab]'); if (b) open(b.dataset.tab); };
-  open('pending');
-  moneyPanel(me.settings);
-  homePanel();
-  shopPanel(me, true);
-  dropAdmin();
-  loadSales('#officialSales', async () => (await call('officialOrders')).orders);
+      <div class="panel"><h3 class="hd" style="margin: 0 0 6px; font-size: 26px">Official items</h3><p class="dim" style="margin: 0 0 14px">Official merch comes from RichGXTH’s Shopify store. Official beats, songs and bundles are made on your <a class="accent" href="#/sell/listings">seller desk</a> with “official” ticked.</p></div>
+      <div><h3 class="hd" style="font-size: 30px; margin: 16px 0 4px">Official orders</h3><div id="officialSales"></div></div>`;
+    shopPanel(me, true);
+    dropAdmin();
+    loadSales('#officialSales', async () => (await call('officialOrders')).orders);
+  }
+}
+
+// ---------- earnings: who got what from every sale ----------
+const csvCell = v => { const t = String(v ?? ''); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+const CHI = { timeZone: 'America/Chicago' };
+function periodKey(ms, by) {
+  const d = new Date(ms);
+  if (by === 'month') return new Intl.DateTimeFormat('en-CA', { ...CHI, year: 'numeric', month: '2-digit' }).format(d).slice(0, 7);
+  // weeks start on Monday, Chicago time
+  const [y, m, day] = new Intl.DateTimeFormat('en-CA', { ...CHI, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d).split('-').map(Number);
+  const local = new Date(Date.UTC(y, m - 1, day));
+  local.setUTCDate(local.getUTCDate() - ((local.getUTCDay() + 6) % 7));
+  return local.toISOString().slice(0, 10);
+}
+async function earningsPage(box, by = 'month', page = 0, data) {
+  if (!data) { try { data = await call('adminEarnings'); } catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; } }
+  const rows = data.rows;
+  const now = Date.now();
+  const sumOf = list => list.reduce((t, r) => ({ total: t.total + r.total, seller: t.seller + r.seller, owner: t.owner + r.owner, richgxth: t.richgxth + r.richgxth, n: t.n + 1 }), { total: 0, seller: 0, owner: 0, richgxth: 0, n: 0 });
+  const thisMonth = sumOf(rows.filter(r => periodKey(r.at, 'month') === periodKey(now, 'month')));
+  const all = sumOf(rows);
+  const groups = [];
+  for (const r of rows) { const k = periodKey(r.at, by); let g = groups.find(x => x.k === k); if (!g) groups.push(g = { k, rows: [] }); g.rows.push(r); }
+  const label = k => by === 'month' ? monthName(k) : `Week of ${new Date(k + 'T12:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}`;
+  const PER = 50, pages = Math.max(1, Math.ceil(rows.length / PER)), shown = rows.slice(page * PER, page * PER + PER);
+  const when = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', ...CHI });
+  const tile = (l, v, sub) => `<div class="stat"><span class="stat-l">${l}</span><span class="stat-v">${v}</span>${sub ? `<span class="stat-s">${sub}</span>` : ''}</div>`;
+  box.innerHTML = `<div class="panel"><h3 class="hd" style="margin: 0 0 4px; font-size: 28px">Earnings</h3>
+      <p class="dim" style="margin: 0 0 14px">Every paid sale, split into the artist’s payout, your cut and RichGXTH’s cut. Times are Chicago time.</p>
+      <div class="stats">${tile('Your cut this month', money(thisMonth.owner))}${tile('RichGXTH this month', money(thisMonth.richgxth))}${tile('Paid to artists this month', money(thisMonth.seller))}${tile('Sales this month', money(thisMonth.total), `${thisMonth.n} ${thisMonth.n === 1 ? 'order' : 'orders'}`)}${tile('Your cut, all time', money(all.owner))}${tile('RichGXTH, all time', money(all.richgxth))}</div>
+      <p class="note" style="margin: 16px 0 0">Until RichGXTH has its own Stripe account, your cut isn’t paid out automatically: community fees land in the shared Stripe account, and RichGXTH’s own sales go to it in full. Use these numbers to settle up.</p></div>
+    <div class="panel">
+      <div style="display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; margin-bottom: 12px">
+        <h3 class="hd" style="margin: 0; font-size: 26px">By ${by}</h3>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap"><div class="tabs" role="group" aria-label="Group by">${[['week', 'Weeks'], ['month', 'Months']].map(([k, v]) => `<button type="button" class="btn small ${k === by ? 'red' : ''}" data-by="${k}" aria-pressed="${k === by}">${v}</button>`).join('')}</div>
+          <button type="button" class="btn small" data-csv ${rows.length ? '' : 'disabled'}>Download CSV</button></div></div>
+      ${groups.length ? `<div class="table-wrap"><table class="money-table"><thead><tr><th>${by === 'month' ? 'Month' : 'Week'}</th><th>Orders</th><th>Sales</th><th>Artists</th><th>You</th><th>RichGXTH</th></tr></thead>
+        <tbody>${groups.map(g => { const t = sumOf(g.rows); return `<tr><td>${esc(label(g.k))}</td><td>${t.n}</td><td>${money(t.total)}</td><td>${money(t.seller)}</td><td><b>${money(t.owner)}</b></td><td>${money(t.richgxth)}</td></tr>`; }).join('')}</tbody></table></div>` : '<p class="dim">No paid sales yet.</p>'}
+    </div>
+    <div class="panel"><h3 class="hd" style="margin: 0 0 12px; font-size: 26px">Every sale</h3>
+      ${rows.length ? `<div class="table-wrap"><table class="money-table"><thead><tr><th>Date</th><th>Seller</th><th class="items-h">Items</th><th>Sale</th><th>Artist</th><th>You</th><th>RichGXTH</th></tr></thead>
+        <tbody>${shown.map(r => `<tr><td>${esc(when(r.at))}</td><td>${esc(r.sellerName)}${r.official ? ' <span class="pill warn">official</span>' : ''}</td><td class="items-cell">${esc(r.items)}</td><td>${money(r.total)}</td><td>${money(r.seller)}</td><td><b>${money(r.owner)}</b>${r.estimated ? '<sup title="Worked out from today’s settings">*</sup>' : ''}</td><td>${money(r.richgxth)}</td></tr>`).join('')}</tbody></table></div>
+        ${rows.some(r => r.estimated) ? '<p class="dim" style="font-size: 15px; margin: 8px 0 0">* sold before the split was recorded, so worked out from today’s settings and the fee charged.</p>' : ''}
+        ${pages > 1 ? `<div style="display: flex; gap: 10px; align-items: center; margin-top: 12px"><button type="button" class="btn small" data-page="${page - 1}" ${page ? '' : 'disabled'}>Newer</button><span class="dim">page ${page + 1} of ${pages}</span><button type="button" class="btn small" data-page="${page + 1}" ${page < pages - 1 ? '' : 'disabled'}>Older</button></div>` : ''}`
+        : '<p class="dim">No paid sales yet.</p>'}</div>`;
+  box.querySelectorAll('[data-by]').forEach(b => { b.onclick = () => earningsPage(box, b.dataset.by, 0, data); });
+  box.querySelectorAll('[data-page]').forEach(b => { b.onclick = () => earningsPage(box, by, Number(b.dataset.page), data); });
+  box.querySelector('[data-csv]')?.addEventListener('click', () => {
+    const head = ['date', 'order', 'seller', 'official', 'items', 'sale', 'artist_payout', 'your_cut', 'richgxth_cut', 'estimated'];
+    const lines = [head.join(','), ...rows.map(r => [new Date(r.at).toISOString(), r.id, r.sellerName, r.official ? 'yes' : 'no', r.items, (r.total / 100).toFixed(2), (r.seller / 100).toFixed(2), (r.owner / 100).toFixed(2), (r.richgxth / 100).toFixed(2), r.estimated ? 'yes' : 'no'].map(csvCell).join(','))];
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' })), download: `richgxth-earnings-${new Date().toISOString().slice(0, 10)}.csv` });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
 }
 
 async function sellerList(status) {
@@ -1015,12 +1139,66 @@ async function loadMine(me) {
       ${l.source === 'shopify' ? `<span class="pill warn">from Shopify</span><button type="button" class="btn small" data-show="${esc(l.id)}" data-on="${l.listed ? '0' : '1'}">${l.listed ? 'Hide' : 'Show'}</button>`
         : `<button type="button" class="btn small" data-edit="${esc(l.id)}">Edit</button><button type="button" class="btn small" data-del="${esc(l.id)}">Delete</button>`}</div></div>`).join('') : '<p class="dim">nothing listed yet.</p>';
     box.querySelectorAll('[data-show]').forEach(b => b.onclick = () => busy(b, async () => { await call('setListed', { id: b.dataset.show, listed: b.dataset.on === '1' }); loadMine(me); }));
-    box.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => { listingForm(me, mine.find(x => x.id === b.dataset.edit)); $('#listingForm').scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+    box.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => {
+      const l = mine.find(x => x.id === b.dataset.edit);
+      if (l.type === 'bundle') { bundleForm(me, l); $('#bundleForm').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+      listingForm(me, l); $('#listingForm').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
     box.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
       if (!confirm('Delete this listing? People who already bought it keep their downloads.')) return;
       busy(b, async () => { await call('deleteListing', { id: b.dataset.del }); toast('Deleted.'); loadMine(me); });
     });
   } catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+
+// make or edit a bundle: 2 to 8 of your own items at one price
+async function bundleForm(me, b) {
+  const box = $('#bundleForm');
+  if (!box) return;
+  let mine;
+  try { mine = (await api.myListings()).filter(l => !l.deleted && l.type !== 'bundle'); } catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  const official = b ? !!b.official : false;
+  const chosen = new Set(b?.items || []);
+  const base = l => l.type === 'merch' && l.prices ? Math.min(...Object.values(l.prices)) : l.price;
+  box.innerHTML = `<h3 class="hd" style="margin: 0 0 4px; font-size: 26px">${b ? 'Edit bundle' : 'New bundle'}</h3>
+    <p class="dim" style="margin: 0 0 14px">Put 2 to 8 of your items together at a lower price. Buyers pick sizes for each piece of merch. Bundles with a beat or song are one per order.</p>
+    ${mine.length < 2 ? '<p class="dim">List at least 2 items first.</p>' : `<form class="form" id="bf">
+      ${me.isAdmin && !b ? '<label class="full check"><input type="checkbox" name="official"> Official RichGXTH bundle (official items only)</label>' : ''}
+      <fieldset class="full fs"><legend>Items</legend><div class="pick-list" id="pickList"></div></fieldset>
+      <label>Bundle name<input name="title" maxlength="80" value="${esc(b?.title || '')}" required></label>
+      <label>Bundle price ($)<input name="price" type="number" min="1" step="0.01" inputmode="decimal" value="${b ? (b.price / 100).toFixed(2) : ''}" required></label>
+      <label class="full">Description (optional)<textarea name="description" rows="2" maxlength="1000">${esc(b?.description || '')}</textarea></label>
+      <p class="full split-example" id="bundleSum" style="margin: 0"></p>
+      <div class="full" style="display: flex; gap: 10px; flex-wrap: wrap"><button class="btn red">${b ? 'Save bundle' : 'Create bundle'}</button>${b ? '<button type="button" class="btn" id="bfCancel">Cancel</button>' : ''}</div></form>`}`;
+  const f = $('#bf', box);
+  if (!f) return;
+  const isOfficial = () => b ? official : !!f.official?.checked;
+  const drawPicks = () => {
+    const list = mine.filter(l => !!l.official === isOfficial());
+    $('#pickList', box).innerHTML = list.length ? list.map(l => `<label class="pick"><input type="checkbox" value="${esc(l.id)}" ${chosen.has(l.id) ? 'checked' : ''}>
+      <span class="pick-t">${esc(l.title)}<small>${esc(l.type)} · ${priceLabel(l)}${l.active ? '' : ' · not live'}</small></span></label>`).join('') : `<p class="dim">No ${isOfficial() ? 'official' : ''} items yet.</p>`;
+    sum();
+  };
+  const sum = () => {
+    const picked = mine.filter(l => chosen.has(l.id) && !!l.official === isOfficial());
+    const worth = picked.reduce((n, l) => n + base(l), 0), price = Math.round(Number(f.price.value) * 100) || 0;
+    $('#bundleSum', box).innerHTML = picked.length ? `${picked.length} ${picked.length === 1 ? 'item' : 'items'} worth <b>${money(worth)}</b> on their own${price ? (price < worth ? ` · buyers save <b>${money(worth - price)}</b>` : ' · <b>the bundle price has to be lower than that</b>') : ''}` : 'Tick the items to put in the bundle.';
+  };
+  $('#pickList', box).onchange = e => { const c = e.target.closest('input[type=checkbox]'); if (!c) return; c.checked ? chosen.add(c.value) : chosen.delete(c.value); sum(); };
+  f.price.oninput = sum;
+  if (f.official) f.official.onchange = () => { chosen.clear(); drawPicks(); };
+  $('#bfCancel', box)?.addEventListener('click', () => bundleForm(me, null));
+  drawPicks();
+  f.onsubmit = e => {
+    e.preventDefault();
+    busy(e.submitter, async () => {
+      const items = mine.filter(l => chosen.has(l.id) && !!l.official === isOfficial()).map(l => l.id);
+      const r = await call('saveBundle', { id: b?.id, official: isOfficial(), title: f.title.value, price: Math.round(Number(f.price.value) * 100), description: f.description.value, items });
+      toast(r.needsPayouts ? 'Saved. It goes live once payouts are set up.' : b ? 'Bundle saved.' : 'Bundle is live.');
+      bundleForm(me, null);
+      loadMine(me);
+    });
+  };
 }
 
 async function loadSales(sel, fetchFn) {
