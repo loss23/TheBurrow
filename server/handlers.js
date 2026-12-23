@@ -8,12 +8,18 @@
 //  - official RichGXTH drops are charged on the platform account itself, with no fee.
 // The same Stripe account also serves Nightdrive, so everything here is tagged app=richgxth and
 // events without that tag are ignored (and Nightdrive ignores ours).
+//
+// Single-cart checkout (config/checkout.mode = 'cart') uses RichGXTH's own Stripe account instead
+// (cartStripe): the buyer pays RichGXTH once for the whole cart, there's one order per seller, and
+// each seller's share and the owner's cut are sent out as transfers (separate charges and transfers).
+// Sellers need a payout account on that platform too (cartAccountId); users.payoutsReady always
+// means "ready for the checkout that's switched on now".
 import * as L from './logic.js';
 
 const err = (code, message) => Object.assign(new Error(message), { code });
 const fail = (code, message) => { throw err(code, message); };
 
-export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '', now = () => Date.now(), media = null, sign, fetch: fetchFn = (...a) => fetch(...a) }) {
+export function makeHandlers({ db, stripe, cartStripe = null, FieldValue, appUrl, adminEmails = '', now = () => Date.now(), media = null, sign, fetch: fetchFn = (...a) => fetch(...a) }) {
   const ts = () => FieldValue.serverTimestamp();
   const inc = n => FieldValue.increment(n);
   const get = async path => { const s = await db.doc(path).get(); return s.exists ? { id: s.id, ...s.data() } : null; };
@@ -24,7 +30,10 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
   // ---------- account ----------
   async function me(user) {
     const u = await get(`users/${user.uid}`);
-    const out = { uid: user.uid, displayName: displayName(u, user), hasPayouts: !!u?.stripeAccountId, payoutsReady: !!u?.payoutsReady, isAdmin: isAdmin(user), shopify: u?.shopify || null,
+    const co = await loadCheckout();
+    const cart = co.mode === 'cart';
+    const out = { uid: user.uid, displayName: displayName(u, user), hasPayouts: !!(cart ? u?.cartAccountId : u?.stripeAccountId), payoutsReady: !!u?.payoutsReady,
+      checkoutMode: co.mode, payoutsMoved: cart && !!u?.stripeAccountId && !u?.cartReady, isAdmin: isAdmin(user), shopify: u?.shopify || null,
       seller: u?.seller || { status: 'none' }, canSell: isAdmin(user) || sellerOk(u) };
     const prof = await get(`profiles/${user.uid}`);
     out.profile = prof ? { handle: prof.handle, name: prof.name } : null;
@@ -32,6 +41,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     if (out.isAdmin) {
       out.officialShop = (await get('config/officialShop')) || null;
       out.settings = await loadSettings();
+      out.checkout = { mode: co.mode, cartAvailable: !!cartStripe, ownerUid: co.ownerUid || null, ownerIsMe: co.ownerUid === user.uid, ownerReady: co.ownerUid ? !!(await get(`users/${co.ownerUid}`))?.cartReady : false };
     }
     return out;
   }
@@ -329,7 +339,8 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
       }
       return { id: d.id, at, official: !!o.official, sellerId: o.sellerId || null, sellerName: o.official ? 'RichGXTH' : o.sellerName || '',
         items: (o.lines || []).map(l => `${l.qty > 1 ? `${l.qty} × ` : ''}${l.title}`).join(', '), total: o.total || 0,
-        seller: split.seller || 0, owner: split.owner || 0, richgxth: split.richgxth || 0, fee: split.fee || 0, estimated, shipStatus: o.shipStatus || null };
+        seller: split.seller || 0, owner: split.owner || 0, richgxth: split.richgxth || 0, fee: split.fee || 0, estimated, shipStatus: o.shipStatus || null,
+        transfers: o.checkoutMode === 'cart' ? (o.transfers || {}) : null };
     }).sort((a, b) => b.at - a.at);
     return { rows: rows.slice(0, 5000), settings };
   }
@@ -346,7 +357,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
   // what the public site shows ("you keep 85%")
   async function publicSettings() {
     const s = await loadSettings();
-    return { communityFee: s.communityFee };
+    return { communityFee: s.communityFee, checkoutMode: (await loadCheckout()).mode };
   }
 
   // ---------- Shopify: everything sold links to a Shopify product ----------
@@ -710,12 +721,38 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
   }
 
   // ---------- payouts (Stripe Connect Express, Stripe covers losses) ----------
+  // which Stripe platform payouts are on right now: Nightdrive's (direct charges) or RichGXTH's own (cart)
+  async function platform() {
+    const { mode } = await loadCheckout();
+    if (mode === 'cart') {
+      if (!cartStripe) fail('failed-precondition', 'Payouts are being moved to RichGXTH’s own Stripe account and aren’t ready yet. Check back soon.');
+      return { cart: true, stripe: cartStripe, idField: 'cartAccountId', readyField: 'cartReady' };
+    }
+    return { cart: false, stripe, idField: 'stripeAccountId', readyField: 'directReady' };
+  }
+  // the account is set up for the platform it's on: taking card payments (direct) or receiving transfers (cart)
+  const accountReady = (acct, cart) => !!(acct.details_submitted && (cart
+    ? (acct.payouts_enabled || acct.capabilities?.transfers === 'active')
+    : (acct.charges_enabled || acct.capabilities?.card_payments === 'active')));
+  // readiness for the checkout that's on now (old docs only had payoutsReady, for direct charges)
+  const readyNow = (u, mode) => mode === 'cart' ? !!u?.cartReady : !!(u?.directReady ?? u?.payoutsReady);
+
+  // ---------- payouts (Stripe Connect Express) ----------
   async function connectOnboard(user) {
     await requireSeller(user);
+    const P = await platform();
     const ref = db.doc(`users/${user.uid}`);
     let u = await get(`users/${user.uid}`);
-    if (!u?.stripeAccountId) {
-      const acct = await stripe.accounts.create({
+    let id = u?.[P.idField];
+    if (!id) {
+      const acct = await P.stripe.accounts.create(P.cart ? {
+        // RichGXTH takes the payment and sends the seller their share, so the account only receives transfers
+        controller: { fees: { payer: 'application' }, losses: { payments: 'application' }, stripe_dashboard: { type: 'express' }, requirement_collection: 'stripe' },
+        email: user.email || undefined,
+        metadata: { richgxth_uid: user.uid, app: 'richgxth' },
+        capabilities: { transfers: { requested: true } },
+        business_profile: { product_description: 'Beats, songs and merch sold on RichGXTH' },
+      } : {
         controller: { fees: { payer: 'account' }, losses: { payments: 'stripe' }, stripe_dashboard: { type: 'express' }, requirement_collection: 'stripe' },
         email: user.email || undefined,
         // richgxth_uid, not uid: Nightdrive's webhook reads metadata.uid on the same Stripe account
@@ -723,12 +760,13 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
         capabilities: { card_payments: { requested: true }, transfers: { requested: true } },
         business_profile: { product_description: 'Beats, songs and merch sold on RichGXTH' },
       });
-      u = { ...u, stripeAccountId: acct.id, payoutsReady: false };
-      await ref.set({ stripeAccountId: acct.id, payoutsReady: false, displayName: displayName(u, user), createdAt: ts() }, { merge: true });
+      id = acct.id;
+      u = { ...u, [P.idField]: id, [P.readyField]: false };
+      await ref.set({ [P.idField]: id, [P.readyField]: false, payoutsReady: false, displayName: displayName(u, user), createdAt: ts() }, { merge: true });
     }
-    if (u.payoutsReady) return { url: (await stripe.accounts.createLoginLink(u.stripeAccountId)).url, dashboard: true };
-    const link = await stripe.accountLinks.create({
-      account: u.stripeAccountId,
+    if (u[P.readyField] ?? (!P.cart && u.payoutsReady)) return { url: (await P.stripe.accounts.createLoginLink(id)).url, dashboard: true };
+    const link = await P.stripe.accountLinks.create({
+      account: id,
       refresh_url: `${appUrl}/#/sell?payouts=refresh`,
       return_url: `${appUrl}/#/sell?payouts=done`,
       type: 'account_onboarding',
@@ -736,22 +774,65 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     return { url: link.url };
   }
 
-  async function syncAccount(acct) {
+  // a payout account changed (from either platform's webhook, or a status check)
+  async function syncAccount(acct, which = 'direct') {
     const uid = acct.metadata?.richgxth_uid || acct.metadata?.burrow_uid; // burrow_uid: accounts made before the rename
     if (!uid) return 'ignored';
-    const ready = !!(acct.details_submitted && (acct.charges_enabled || acct.capabilities?.card_payments === 'active'));
-    await db.doc(`users/${uid}`).set({ stripeAccountId: acct.id, payoutsReady: ready, updatedAt: ts() }, { merge: true });
+    const cart = which === 'cart';
+    const ready = accountReady(acct, cart);
+    const { mode } = await loadCheckout();
+    const before = await get(`users/${uid}`);
+    const u = { ...before, [cart ? 'cartAccountId' : 'stripeAccountId']: acct.id, [cart ? 'cartReady' : 'directReady']: ready };
+    const now_ = readyNow(u, mode);
+    await db.doc(`users/${uid}`).set({ [cart ? 'cartAccountId' : 'stripeAccountId']: acct.id, [cart ? 'cartReady' : 'directReady']: ready, payoutsReady: now_, updatedAt: ts() }, { merge: true });
     // listings go live (or come down) with the payout account
-    const u = await get(`users/${uid}`);
-    await refreshListings(['sellerId', '==', uid], { shop: !!u?.shopify, payoutsReady: ready, approved: sellerOk(u) });
+    await refreshListings(['sellerId', '==', uid], { shop: !!u?.shopify, payoutsReady: now_, approved: sellerOk(u) });
+    // money that was waiting for this account goes out now
+    if (cart && ready && !before?.cartReady) await sendWaiting(uid);
     return ready;
   }
 
   async function payoutStatus(user) {
+    const P = await platform();
     const u = await get(`users/${user.uid}`);
-    if (!u?.stripeAccountId) return { hasPayouts: false, payoutsReady: false };
-    const acct = await stripe.accounts.retrieve(u.stripeAccountId);
-    return { hasPayouts: true, payoutsReady: await syncAccount({ ...acct, metadata: { ...acct.metadata, richgxth_uid: user.uid } }) };
+    const id = u?.[P.idField];
+    if (!id) return { hasPayouts: false, payoutsReady: false };
+    const acct = await P.stripe.accounts.retrieve(id);
+    await syncAccount({ ...acct, metadata: { ...acct.metadata, richgxth_uid: user.uid } }, P.cart ? 'cart' : 'direct');
+    return { hasPayouts: true, payoutsReady: accountReady(acct, P.cart) };
+  }
+
+  // ---------- checkout mode (admin) ----------
+  async function loadCheckout() {
+    const c = await get('config/checkout');
+    return { mode: c?.mode === 'cart' ? 'cart' : 'direct', ownerUid: c?.ownerUid || null };
+  }
+  // Switching re-works out every seller's readiness for the new mode and takes listings down (or puts
+  // them back up) to match. Sellers who haven't set up payouts on RichGXTH's account yet go offline.
+  async function setCheckoutMode(user, data = {}) {
+    if (!isAdmin(user)) fail('permission-denied', 'Admins only.');
+    const mode = data.mode === 'cart' ? 'cart' : 'direct';
+    if (mode === 'cart' && !cartStripe) fail('failed-precondition', 'Add RichGXTH’s Stripe secret key to the Worker first (RICHGXTH_STRIPE_SECRET_KEY).');
+    await db.doc('config/checkout').set({ mode, updatedAt: now(), updatedBy: user.email || '' }, { merge: true });
+    const users = await db.collection('users').get();
+    let ready = 0, waiting = 0;
+    for (const d of users.docs) {
+      const u = d.data();
+      if (!sellerOk(u)) continue;
+      const r = readyNow(u, mode);
+      r ? ready++ : waiting++;
+      await d.ref.set({ payoutsReady: r, ...(u.directReady === undefined && u.stripeAccountId ? { directReady: !!u.payoutsReady } : {}) }, { merge: true });
+      await refreshListings(['sellerId', '==', d.id], { shop: !!u.shopify, payoutsReady: r, approved: true });
+    }
+    return { mode, ready, waiting };
+  }
+  // the owner's cut is transferred to this admin's own payout account on RichGXTH's platform
+  async function setOwnerPayout(user) {
+    if (!isAdmin(user)) fail('permission-denied', 'Admins only.');
+    await db.doc('config/checkout').set({ ownerUid: user.uid, updatedAt: now() }, { merge: true });
+    const u = await get(`users/${user.uid}`);
+    if (u?.cartReady) await sendWaiting(user.uid);
+    return { ownerUid: user.uid, ownerReady: !!u?.cartReady };
   }
 
   // ---------- listings ----------
@@ -851,7 +932,8 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
   }
 
   // ---------- checkout ----------
-  async function checkout(user, data = {}) {
+  // the cart's listings (and the items inside bundles), and which beats/songs the buyer already owns
+  async function loadCart(user, data) {
     const items = Array.isArray(data.items) ? data.items.slice(0, 30) : [];
     const ids = [...new Set(items.map(i => String(i?.id || '')).filter(Boolean))];
     const listings = {}, purchased = new Set();
@@ -864,10 +946,121 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     };
     for (const id of ids) {
       const l = await load(id);
-      // the items inside a bundle
       if (l?.type === 'bundle') for (const pid of (l.items || []).slice(0, 8)) await load(String(pid));
     }
     for (const k of Object.keys(listings)) if (!listings[k]) delete listings[k];
+    return { items, listings, purchased };
+  }
+
+  // Single-cart checkout on RichGXTH's own account: one payment, one order per seller.
+  async function cartCheckout(user, data = {}) {
+    if (!cartStripe) fail('failed-precondition', 'Checkout is being moved to RichGXTH’s own Stripe account and isn’t ready yet. Try again soon.');
+    const { items, listings, purchased } = await loadCart(user, data);
+    const settings = await loadSettings();
+    const c = L.quoteCart(items, listings, purchased, settings);
+    if (c.error) fail('failed-precondition', c.error);
+    for (const q of c.groups) {
+      if (q.official) continue;
+      if (q.sellerId === user.uid) fail('failed-precondition', 'You can’t buy your own listing. Take it out of your cart.');
+      const seller = await get(`users/${q.sellerId}`);
+      if (!seller?.cartReady) fail('failed-precondition', `${q.sellerName || 'A seller in your cart'} can’t take payments right now. Remove their items and try again.`);
+    }
+    for (const q of c.groups) await checkLiveStock(q, listings, q.official ? 'official' : q.sellerId);
+    const { ownerUid } = await loadCheckout();
+    const cartRef = db.collection('carts').doc();
+    const orderIds = [];
+    for (const q of c.groups) {
+      const ref = db.collection('orders').doc();
+      orderIds.push(ref.id);
+      const order = {
+        buyerId: user.uid, buyerName: user.name || '', buyerEmail: user.email || '',
+        sellerId: q.sellerId, sellerName: q.sellerName, official: q.official,
+        lines: q.lines, total: q.total, fee: q.fee, shipping: null, needsShipping: q.shipping,
+        split: q.split, rates: settings, checkoutMode: 'cart', cartId: cartRef.id,
+        status: 'pending', createdAt: ts(),
+      };
+      order.transfers = L.transferPlan(order, ownerUid);
+      await ref.set(order);
+    }
+    await cartRef.set({ buyerId: user.uid, orderIds, total: c.total, status: 'pending', createdAt: ts() });
+    const meta = { app: 'richgxth', kind: 'richgxth-cart', cartId: cartRef.id, uid: user.uid };
+    try {
+      const lines = c.groups.flatMap(q => q.lines.map(x => ({ quantity: x.qty, price_data: { currency: 'usd', unit_amount: x.unit,
+        product_data: { name: x.size ? `${x.title} (${x.size})` : x.title, description: `Sold by ${q.sellerName || 'RichGXTH'}` } } })));
+      const session = await cartStripe.checkout.sessions.create({
+        mode: 'payment',
+        line_items: lines,
+        ...(c.shipping ? { shipping_address_collection: { allowed_countries: ['US', 'CA'] } } : {}),
+        payment_intent_data: { transfer_group: cartRef.id, metadata: meta },
+        customer_email: user.email || undefined,
+        metadata: meta,
+        success_url: `${appUrl}/#/library?paid=${cartRef.id}`,
+        cancel_url: `${appUrl}/#/cart`,
+      }, { idempotencyKey: `cart_${cartRef.id}` });
+      await cartRef.update({ sessionId: session.id });
+      return { url: session.url, orderId: cartRef.id };
+    } catch (e) {
+      await cartRef.update({ status: 'failed' });
+      for (const id of orderIds) await db.doc(`orders/${id}`).update({ status: 'failed' });
+      throw e;
+    }
+  }
+
+  // Sends one order's planned transfers. Each one is sent once (idempotency key per order and role);
+  // a transfer whose payout account isn't ready yet waits, and goes out when that account is ready.
+  async function sendTransfers(orderId) {
+    const o = await get(`orders/${orderId}`);
+    if (!o || o.status !== 'paid' || o.checkoutMode !== 'cart' || !cartStripe) return null;
+    const { ownerUid } = await loadCheckout();
+    const tr = { ...(o.transfers || {}) };
+    let charge = o.chargeId || null;
+    for (const role of Object.keys(tr)) {
+      const t = { ...tr[role] };
+      if (t.status === 'sent') continue;
+      if (role === 'owner' && !t.uid) t.uid = ownerUid;
+      const u = t.uid ? await get(`users/${t.uid}`) : null;
+      if (!u?.cartAccountId || !u.cartReady) { tr[role] = { ...t, status: 'waiting', note: t.uid ? 'payout account not set up yet' : 'no owner payout account chosen yet' }; continue; }
+      try {
+        if (!charge && o.paymentIntent) charge = (await cartStripe.paymentIntents.retrieve(o.paymentIntent)).latest_charge || null;
+        const x = await cartStripe.transfers.create({
+          amount: t.amount, currency: 'usd', destination: u.cartAccountId, transfer_group: o.cartId,
+          ...(charge ? { source_transaction: charge } : {}),
+          description: role === 'owner' ? `Owner's cut, order ${orderId}` : `Your share, order ${orderId}`,
+          metadata: { app: 'richgxth', orderId, role },
+        }, { idempotencyKey: `tr_${orderId}_${role}` });
+        tr[role] = { ...t, status: 'sent', transferId: x.id, destination: u.cartAccountId, sentAt: now(), note: null };
+      } catch (e) {
+        if (e.type !== 'StripeError') throw e;
+        tr[role] = { ...t, status: 'failed', note: String(e.message || 'Stripe refused the transfer').slice(0, 200) };
+      }
+    }
+    const done = Object.values(tr).every(t => t.status === 'sent');
+    await db.doc(`orders/${orderId}`).update({ transfers: tr, transfersDone: done, ...(charge ? { chargeId: charge } : {}) });
+    return tr;
+  }
+  // everything still owed to this person (their payout account just became ready)
+  async function sendWaiting(uid) {
+    const r = await db.collection('orders').where('transfersDone', '==', false).get();
+    let n = 0;
+    const { ownerUid } = await loadCheckout();
+    for (const d of r.docs) {
+      const t = d.data().transfers || {};
+      if (Object.values(t).some(x => x.status !== 'sent' && (x.uid === uid || (!x.uid && ownerUid === uid)))) { await sendTransfers(d.id); n++; }
+    }
+    return n;
+  }
+  // admin: try again for one order, or every order with money still owed
+  async function retryTransfers(user, data = {}) {
+    if (!isAdmin(user)) fail('permission-denied', 'Admins only.');
+    const ids = data.orderId ? [String(data.orderId)] : (await db.collection('orders').where('transfersDone', '==', false).get()).docs.map(d => d.id);
+    const out = {};
+    for (const id of ids.slice(0, 200)) out[id] = await sendTransfers(id);
+    return { tried: Object.keys(out).length, orders: out };
+  }
+
+  async function checkout(user, data = {}) {
+    if ((await loadCheckout()).mode === 'cart') return cartCheckout(user, data);
+    const { items, listings, purchased } = await loadCart(user, data);
     const settings = await loadSettings();
     const q = L.quote(items, listings, purchased, settings);
     if (q.error) fail('failed-precondition', q.error);
@@ -908,9 +1101,10 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
   }
 
   // ---------- Stripe webhook ----------
-  async function handleEvent(event) {
+  async function handleEvent(event, which = 'direct') {
     const o = event.data?.object || {};
-    if (event.type === 'account.updated') return syncAccount(o);
+    if (event.type === 'account.updated') return syncAccount(o, which);
+    if (o.metadata?.kind === 'richgxth-cart') return which === 'cart' ? cartEvent(event, o) : 'ignored';
     if (!['richgxth', 'burrow'].includes(o.metadata?.app)) return 'ignored'; // a Nightdrive payment on the shared account
     if (event.type === 'checkout.session.expired') {
       const ord = await get(`orders/${o.metadata.orderId}`);
@@ -931,6 +1125,35 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
       return r;
     }
     return 'ignored';
+  }
+
+  async function cartEvent(event, o) {
+    const cart = await get(`carts/${o.metadata.cartId}`);
+    if (!cart) return 'missing';
+    if (event.type === 'checkout.session.expired') {
+      if (cart.status !== 'pending') return 'ignored';
+      await db.doc(`carts/${cart.id}`).update({ status: 'expired' });
+      for (const id of cart.orderIds) { const ord = await get(`orders/${id}`); if (ord?.status === 'pending') await db.doc(`orders/${id}`).update({ status: 'expired' }); }
+      return 'expired';
+    }
+    if (event.type !== 'checkout.session.completed' && event.type !== 'checkout.session.async_payment_succeeded') return 'ignored';
+    if (o.payment_status !== 'paid') return 'unpaid';
+    const marker = db.doc(`richgxthPayments/${o.id}`);
+    const first = await db.runTransaction(async tx => {
+      if ((await tx.get(marker)).exists) return false;
+      tx.set(marker, { cartId: cart.id, amount: o.amount_total, paymentIntent: o.payment_intent || null, at: ts() });
+      return true;
+    });
+    if (!first) return 'duplicate';
+    await db.doc(`carts/${cart.id}`).update({ status: 'paid', paidAt: ts(), paymentIntent: o.payment_intent || null });
+    for (const id of cart.orderIds) {
+      const r = await orderPaid({ ...o, metadata: { ...o.metadata, orderId: id } }, null);
+      if (r !== 'paid') continue;
+      await db.doc(`orders/${id}`).update({ transfersDone: false });
+      await pushToShopify(id);
+      await sendTransfers(id);
+    }
+    return 'paid';
   }
 
   async function orderPaid(o, account) {
@@ -1022,5 +1245,5 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, adminEmails = '',
     return { ok: true };
   }
 
-  return { saveBundle, adminEarnings, computeHome, publicHome, publicArtists, adminHome, setArtistOfMonth, setRoster, myProfile, saveMyProfile, saveProfileImage, profileImage, publicProfile, postComment, deleteComment, hit, myStats, applySeller, sellerApplications, reviewSeller, saveSettings, publicSettings, loadSettings, syncShopify, syncAll, shopifyProducts, pushToShopify, resendToShopify, setListed, connectShopify, disconnectShopify, saveDrop, deleteDrop, me, saveProfile, connectOnboard, payoutStatus, syncAccount, saveListing, deleteListing, checkout, handleEvent, markShipped, officialOrders, downloadLink, resolveDownload, isAdmin };
+  return { setCheckoutMode, setOwnerPayout, retryTransfers, sendTransfers, loadCheckout, saveBundle, adminEarnings, computeHome, publicHome, publicArtists, adminHome, setArtistOfMonth, setRoster, myProfile, saveMyProfile, saveProfileImage, profileImage, publicProfile, postComment, deleteComment, hit, myStats, applySeller, sellerApplications, reviewSeller, saveSettings, publicSettings, loadSettings, syncShopify, syncAll, shopifyProducts, pushToShopify, resendToShopify, setListed, connectShopify, disconnectShopify, saveDrop, deleteDrop, me, saveProfile, connectOnboard, payoutStatus, syncAccount, saveListing, deleteListing, checkout, handleEvent, markShipped, officialOrders, downloadLink, resolveDownload, isAdmin };
 }

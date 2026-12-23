@@ -369,25 +369,28 @@ async function bundlePage(l) {
 }
 
 // ---------- cart ----------
-function cartView() {
+async function cartView() {
   const items = cart.get();
+  const one = items.length && (await publicFees()).checkoutMode === 'cart'; // single-cart checkout is on
   if (!items.length) { view.innerHTML = wrap('<section class="block"><div class="sechead"><h2 class="rough">Cart</h2></div><div class="empty">your cart is empty. <a href="#/" class="accent">go dig</a>.</div></section>'); return; }
   const groups = {};
   items.forEach((it, i) => { (groups[it.seller] ||= { name: it.sellerName, items: [] }).items.push({ ...it, i }); });
-  view.innerHTML = wrap(`<section class="block"><div class="sechead"><div><h2 class="rough">Cart</h2><p>each seller checks out separately, so they get paid directly.</p></div></div>
+  const sum = list => list.reduce((n, it) => n + it.price * it.qty, 0);
+  view.innerHTML = wrap(`<section class="block"><div class="sechead"><div><h2 class="rough">Cart</h2><p>${one ? 'one checkout for everything. each seller gets their share.' : 'each seller checks out separately, so they get paid directly.'}</p></div></div>
     <div class="stack" style="gap: 40px">${Object.entries(groups).map(([k, g]) => `
       <div class="panel"><h3 class="hd" style="margin: 0 0 6px; font-size: 26px">from ${esc(g.name)}</h3>
         ${g.items.map(it => `<div class="rowline"><div><a href="#/item/${esc(it.id)}" class="hd">${esc(it.title)}</a>${it.size ? ` <span class="dim">(${esc(it.size)})</span>` : ''}<div class="dim" style="font-size: 17px">${esc(it.type)} · ${money(it.price)}${it.qty > 1 ? ` × ${it.qty}` : ''}</div></div>
           <button type="button" class="btn small" data-remove="${it.i}" aria-label="Remove ${esc(it.title)}">Remove</button></div>`).join('')}
         <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; margin-top: 18px">
-          <span class="salt" style="font-size: 24px">${money(g.items.reduce((n, it) => n + it.price * it.qty, 0))}</span>
-          <button type="button" class="btn red" data-checkout="${esc(k)}">Check out with ${esc(g.name)}</button></div></div>`).join('')}</div>
+          <span class="salt" style="font-size: 24px">${money(sum(g.items))}</span>
+          ${one ? '' : `<button type="button" class="btn red" data-checkout="${esc(k)}">Check out with ${esc(g.name)}</button>`}</div></div>`).join('')}</div>
+    ${one ? `<div class="cart-total"><span class="salt">Total ${money(sum(items))}</span><button type="button" class="btn red" data-checkout="*">Check out</button></div>` : ''}
     <p class="dim" style="font-size: 17px">Payments are handled by Stripe. Shipping details are asked for at checkout for merch.</p></section>`);
   view.querySelectorAll('[data-remove]').forEach(b => b.onclick = () => { const a = cart.get(); a.splice(Number(b.dataset.remove), 1); cart.set(a); cartView(); });
   view.querySelectorAll('[data-checkout]').forEach(b => b.onclick = () => {
     if (!api.user) { openSignIn(); return; }
     busy(b, async () => {
-      const mine = cart.get().filter(it => it.seller === b.dataset.checkout).map(({ id, qty, size, sizes }) => ({ id, qty, size, ...(sizes ? { sizes } : {}) }));
+      const mine = cart.get().filter(it => b.dataset.checkout === '*' || it.seller === b.dataset.checkout).map(({ id, qty, size, sizes }) => ({ id, qty, size, ...(sizes ? { sizes } : {}) }));
       const r = await call('checkout', { items: mine });
       sessionStorage.setItem('richgxth-paying', b.dataset.checkout);
       location.href = r.url;
@@ -401,7 +404,7 @@ async function library() {
   const paid = new URLSearchParams(location.hash.split('?')[1] || '').get('paid');
   if (paid) {
     const seller = sessionStorage.getItem('richgxth-paying');
-    if (seller) { cart.set(cart.get().filter(it => it.seller !== seller)); sessionStorage.removeItem('richgxth-paying'); }
+    if (seller) { cart.set(seller === '*' ? [] : cart.get().filter(it => it.seller !== seller)); sessionStorage.removeItem('richgxth-paying'); }
   }
   view.innerHTML = wrap(`<section class="block"><div class="sechead"><div><h2 class="rough">Library</h2><p>your beats, songs and orders.</p></div>
       <a href="${api.profile?.profile ? `#/@${esc(api.profile.profile.handle)}` : '#/profile'}" class="btn">${api.profile?.profile ? 'My profile' : 'Make your profile'}</a></div>
@@ -471,7 +474,7 @@ async function sell() {
     statsTab(body);
   } else if (tab === 'payouts') {
     body.innerHTML = `<div class="panel" style="display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between">
-        <div><h3 class="hd" style="margin: 0; font-size: 26px">Payouts</h3><p class="dim" style="margin: 4px 0 0">${me.payoutsReady ? 'Stripe is set up. Your listings are live.' : me.hasPayouts ? 'Finish your Stripe setup so your listings can go live.' : 'Connect Stripe to get paid. Your listings stay hidden until you do.'}</p></div>
+        <div><h3 class="hd" style="margin: 0; font-size: 26px">Payouts</h3><p class="dim" style="margin: 4px 0 0">${me.payoutsMoved ? 'RichGXTH now takes payments for the whole cart and sends you your share. Set up payouts once more (it’s quick) to put your listings back up.' : me.payoutsReady ? 'Stripe is set up. Your listings are live.' : me.hasPayouts ? 'Finish your Stripe setup so your listings can go live.' : 'Connect Stripe to get paid. Your listings stay hidden until you do.'}</p></div>
         <div style="display: flex; gap: 10px; align-items: center"><span class="pill ${me.payoutsReady ? 'ok' : 'warn'}">${me.payoutsReady ? 'ready' : 'not set up'}</span><button type="button" class="btn ${me.payoutsReady ? '' : 'red'}" id="payBtn">${me.payoutsReady ? 'Open Stripe dashboard' : me.hasPayouts ? 'Finish Stripe setup' : 'Set up payouts'}</button></div></div>
       <div class="panel" id="shopPanel"></div>`;
     $('#payBtn').onclick = e => busy(e.currentTarget, async () => { location.href = (await call('connectOnboard')).url; });
@@ -830,8 +833,9 @@ async function adminPage() {
     body.innerHTML = '<div class="panel" id="homePanel"><h3 class="hd" style="margin: 0; font-size: 28px">Home page</h3><p class="dim">digging…</p></div>';
     homePanel();
   } else if (tab === 'money') {
-    body.innerHTML = '<div class="panel" id="moneyPanel"></div>';
+    body.innerHTML = '<div class="panel" id="moneyPanel"></div><div class="panel" id="checkoutPanel" style="margin-top: 24px"></div>';
     moneyPanel(me.settings);
+    checkoutPanel(me);
   } else {
     body.innerHTML = `<div class="panel" id="officialShopPanel"></div>
       <div class="panel"><h3 class="hd" style="margin: 0 0 6px; font-size: 26px">Upcoming drops</h3><p class="dim" style="margin: 0 0 14px">These show on the <a href="#/drops" class="accent">Drops</a> page with a countdown.</p><div id="dropAdmin"></div></div>
@@ -855,6 +859,14 @@ function periodKey(ms, by) {
   local.setUTCDate(local.getUTCDate() - ((local.getUTCDay() + 6) % 7));
   return local.toISOString().slice(0, 10);
 }
+// what's been sent out for a single-cart order: the seller's share and the owner's cut
+const transferCell = r => {
+  if (!r.transfers) return '<span class="dim">direct</span>';
+  const t = Object.entries(r.transfers);
+  if (!t.length) return '<span class="dim">nothing owed</span>';
+  return t.map(([role, x]) => `<span class="transfer-pill ${esc(x.status)}" title="${esc(x.note || '')}">${role === 'owner' ? 'you' : 'artist'} ${esc(x.status === 'planned' ? 'waiting' : x.status)}</span>`).join('')
+    + (t.some(([, x]) => x.status !== 'sent') ? ` <button type="button" class="linkbtn" data-retry="${esc(r.id)}">retry</button>` : '');
+};
 async function earningsPage(box, by = 'month', page = 0, data) {
   if (!data) { try { data = await call('adminEarnings'); } catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; } }
   const rows = data.rows;
@@ -881,13 +893,20 @@ async function earningsPage(box, by = 'month', page = 0, data) {
         <tbody>${groups.map(g => { const t = sumOf(g.rows); return `<tr><td>${esc(label(g.k))}</td><td>${t.n}</td><td>${money(t.total)}</td><td>${money(t.seller)}</td><td><b>${money(t.owner)}</b></td><td>${money(t.richgxth)}</td></tr>`; }).join('')}</tbody></table></div>` : '<p class="dim">No paid sales yet.</p>'}
     </div>
     <div class="panel"><h3 class="hd" style="margin: 0 0 12px; font-size: 26px">Every sale</h3>
-      ${rows.length ? `<div class="table-wrap"><table class="money-table"><thead><tr><th>Date</th><th>Seller</th><th class="items-h">Items</th><th>Sale</th><th>Artist</th><th>You</th><th>RichGXTH</th></tr></thead>
-        <tbody>${shown.map(r => `<tr><td>${esc(when(r.at))}</td><td>${esc(r.sellerName)}${r.official ? ' <span class="pill warn">official</span>' : ''}</td><td class="items-cell">${esc(r.items)}</td><td>${money(r.total)}</td><td>${money(r.seller)}</td><td><b>${money(r.owner)}</b>${r.estimated ? '<sup title="Worked out from today’s settings">*</sup>' : ''}</td><td>${money(r.richgxth)}</td></tr>`).join('')}</tbody></table></div>
+      ${rows.length ? `<div class="table-wrap"><table class="money-table"><thead><tr><th>Date</th><th>Seller</th><th class="items-h">Items</th><th>Sale</th><th>Artist</th><th>You</th><th>RichGXTH</th>${rows.some(r => r.transfers) ? '<th>Paid out</th>' : ''}</tr></thead>
+        <tbody>${shown.map(r => `<tr><td>${esc(when(r.at))}</td><td>${esc(r.sellerName)}${r.official ? ' <span class="pill warn">official</span>' : ''}</td><td class="items-cell">${esc(r.items)}</td><td>${money(r.total)}</td><td>${money(r.seller)}</td><td><b>${money(r.owner)}</b>${r.estimated ? '<sup title="Worked out from today’s settings">*</sup>' : ''}</td><td>${money(r.richgxth)}</td>${rows.some(x => x.transfers) ? `<td>${transferCell(r)}</td>` : ''}</tr>`).join('')}</tbody></table></div>
         ${rows.some(r => r.estimated) ? '<p class="dim" style="font-size: 15px; margin: 8px 0 0">* sold before the split was recorded, so worked out from today’s settings and the fee charged.</p>' : ''}
         ${pages > 1 ? `<div style="display: flex; gap: 10px; align-items: center; margin-top: 12px"><button type="button" class="btn small" data-page="${page - 1}" ${page ? '' : 'disabled'}>Newer</button><span class="dim">page ${page + 1} of ${pages}</span><button type="button" class="btn small" data-page="${page + 1}" ${page < pages - 1 ? '' : 'disabled'}>Older</button></div>` : ''}`
         : '<p class="dim">No paid sales yet.</p>'}</div>`;
   box.querySelectorAll('[data-by]').forEach(b => { b.onclick = () => earningsPage(box, b.dataset.by, 0, data); });
   box.querySelectorAll('[data-page]').forEach(b => { b.onclick = () => earningsPage(box, by, Number(b.dataset.page), data); });
+  box.querySelectorAll('[data-retry]').forEach(b => { b.onclick = () => busy(b, async () => {
+    const r = await call('retryTransfers', { orderId: b.dataset.retry });
+    const t = r.orders[b.dataset.retry];
+    if (t) { const row = data.rows.find(x => x.id === b.dataset.retry); if (row) row.transfers = t; }
+    earningsPage(box, by, page, data);
+    toast(t && Object.values(t).every(x => x.status === 'sent') ? 'Sent.' : 'Not everything could be sent yet. Hover a tag to see why.', !(t && Object.values(t).every(x => x.status === 'sent')));
+  }); });
   box.querySelector('[data-csv]')?.addEventListener('click', () => {
     const head = ['date', 'order', 'seller', 'official', 'items', 'sale', 'artist_payout', 'your_cut', 'richgxth_cut', 'estimated'];
     const lines = [head.join(','), ...rows.map(r => [new Date(r.at).toISOString(), r.id, r.sellerName, r.official ? 'yes' : 'no', r.items, (r.total / 100).toFixed(2), (r.seller / 100).toFixed(2), (r.owner / 100).toFixed(2), (r.richgxth / 100).toFixed(2), r.estimated ? 'yes' : 'no'].map(csvCell).join(','))];
@@ -988,6 +1007,42 @@ function moneyPanel(settings) {
       toast('Money settings saved.');
     });
   };
+}
+
+// Single-cart checkout through RichGXTH's own Stripe account (separate charges and transfers)
+function checkoutPanel(me) {
+  const box = $('#checkoutPanel');
+  const c = me.checkout || {};
+  const on = c.mode === 'cart';
+  box.innerHTML = `<h3 class="hd" style="margin: 0 0 4px; font-size: 28px">Checkout</h3>
+    <p style="margin: 0 0 8px"><span class="pill ${on ? 'ok' : 'warn'}">${on ? 'single cart' : 'one seller at a time'}</span></p>
+    <p class="dim" style="margin: 0 0 14px">${on
+      ? 'Buyers pay RichGXTH once for the whole cart. Each seller’s share and your cut are sent out by Stripe transfer as soon as the payment goes through. Stripe’s fees, refunds and chargebacks come out of RichGXTH’s account.'
+      : 'Buyers check out with each seller separately, on the Nightdrive Stripe account, and the fee is taken automatically. Switch to single cart once RichGXTH’s own Stripe account is connected.'}</p>
+    ${c.cartAvailable ? '' : '<p class="note">RichGXTH’s Stripe account isn’t connected yet. In Stripe: make the account, turn on Connect, then add its secret key to the Worker as <b>RICHGXTH_STRIPE_SECRET_KEY</b> and a webhook (to <b>/stripe-webhook/cart</b>, for your account and connected accounts) as <b>RICHGXTH_STRIPE_WEBHOOK_SECRET</b>.</p>'}
+    <div class="rowline"><div><span class="hd">Your cut goes to</span><div class="dim" style="font-size: 17px">${c.ownerIsMe
+      ? (c.ownerReady ? 'your payout account on RichGXTH’s Stripe. Ready.' : 'your payout account on RichGXTH’s Stripe, which isn’t set up yet. Set it up under Sell → Payouts; anything owed waits until then.')
+      : c.ownerUid ? 'another admin’s payout account.' : 'no one yet. Your cut waits until you pick an account.'}</div></div>
+      ${c.ownerIsMe ? '' : '<button type="button" class="btn small" id="ownerMine">Send it to my payout account</button>'}</div>
+    <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px">
+      ${on ? '<button type="button" class="btn" id="modeDirect">Switch back to one seller at a time</button>'
+        : `<button type="button" class="btn red" id="modeCart" ${c.cartAvailable ? '' : 'disabled'}>Switch on single-cart checkout</button>`}
+      ${on ? '<button type="button" class="btn" id="retryAll">Retry transfers that are owed</button>' : ''}</div>`;
+  const go = (mode, b) => {
+    const msg = mode === 'cart'
+      ? 'Switch on single-cart checkout? Sellers who haven’t set up payouts on RichGXTH’s Stripe account yet will go offline until they do.'
+      : 'Switch back to one seller at a time? Checkout goes back to the Nightdrive Stripe account.';
+    if (!confirm(msg)) return;
+    busy(b, async () => {
+      const r = await call('setCheckoutMode', { mode });
+      toast(mode === 'cart' ? `Single cart is on. ${r.ready} seller${r.ready === 1 ? ' is' : 's are'} ready, ${r.waiting} still need${r.waiting === 1 ? 's' : ''} to set up payouts.` : 'Back to one seller at a time.');
+      await api.refreshProfile(); checkoutPanel(api.profile);
+    });
+  };
+  $('#modeCart') && ($('#modeCart').onclick = e => go('cart', e.currentTarget));
+  $('#modeDirect') && ($('#modeDirect').onclick = e => go('direct', e.currentTarget));
+  $('#ownerMine') && ($('#ownerMine').onclick = e => busy(e.currentTarget, async () => { await call('setOwnerPayout'); await api.refreshProfile(); checkoutPanel(api.profile); toast('Your cut will go to your payout account.'); }));
+  $('#retryAll') && ($('#retryAll').onclick = e => busy(e.currentTarget, async () => { const r = await call('retryTransfers', {}); toast(r.tried ? `Tried ${r.tried} order${r.tried === 1 ? '' : 's'}. Check the Earnings tab.` : 'Nothing is owed right now.'); }));
 }
 
 // ---------- Shopify connection (required: merch is imported from it, every sale is recorded in it) ----------

@@ -369,7 +369,7 @@ test('selling is for approved accounts: apply, review, approve, suspend', async 
 test('money settings: admin-only, checked, and used at checkout with the split recorded', async () => {
   const t = setup();
   assert.deepEqual(await t.h.loadSettings(), { communityFee: 0.15, ownerShareOfFee: 0.1, ownerOfficialRate: 0.1 });
-  assert.deepEqual(await t.h.publicSettings(), { communityFee: 0.15 });
+  assert.deepEqual(await t.h.publicSettings(), { communityFee: 0.15, checkoutMode: 'direct' });
   await assert.rejects(t.h.saveSettings(seller, { communityFeePct: 1, ownerShareOfFeePct: 1, ownerOfficialRatePct: 1 }), /Admins only/);
   await assert.rejects(t.h.saveSettings(admin, { communityFeePct: 60, ownerShareOfFeePct: 10, ownerOfficialRatePct: 10 }), /between 0% and 50%/);
   await assert.rejects(t.h.saveSettings(admin, { communityFeePct: '', ownerShareOfFeePct: 10, ownerOfficialRatePct: 10 }), /needs a number/);
@@ -607,4 +607,110 @@ test('earnings: every paid sale split into artist, owner and RichGXTH, with olde
   assert.deepEqual(e.rows.map(r => r.id), ['b', 'a', 'c']);
   assert.deepEqual(e.rows.map(r => [r.seller, r.owner, r.richgxth, r.estimated]), [[0, 1000, 9000, true], [8500, 150, 1350, false], [1900, 10, 90, true]]);
   assert.equal(e.rows[1].items, '2 × Tee');
+});
+
+test('single-cart checkout: switch over, one payment for several sellers, transfers out', async () => {
+  // can't switch on without RichGXTH's own Stripe key
+  await assert.rejects(setup().h.setCheckoutMode(admin, { mode: 'cart' }), /RICHGXTH_STRIPE_SECRET_KEY/);
+  const cart = makeStripe();
+  const t = setup({ cartStripe: cart });
+  const sel2 = { uid: 'sel2', name: 'Bone Saw', email: 'b@x.test', emailVerified: true };
+  t.db.put('users/sel2', { seller: { status: 'approved', type: 'producer' } });
+  const live = async (u, n) => {
+    await t.h.connectShopify(u, SHOP);
+    await t.h.connectOnboard(u);
+    await t.h.syncAccount({ id: 'acct_' + n, details_submitted: true, charges_enabled: true, metadata: { richgxth_uid: u.uid } });
+    return (await t.h.saveListing(u, { ...beat, title: 'Beat ' + n, previewKey: `pub/${u.uid}/a.mp3`, fileKey: `priv/${u.uid}/a.wav` })).id;
+  };
+  const a = await live(seller, 1), b = await live(sel2, 2);
+  assert.equal(t.db.read(`listings/${a}`).active, true);
+  await assert.rejects(t.h.setCheckoutMode(seller, { mode: 'cart' }), /Admins only/);
+  const sw = await t.h.setCheckoutMode(admin, { mode: 'cart' });
+  assert.deepEqual([sw.mode, sw.ready], ['cart', 0]);
+  // sellers go offline until they set up payouts on RichGXTH's account
+  assert.equal(t.db.read(`listings/${a}`).active, false);
+  const m = await t.h.me(seller);
+  assert.deepEqual([m.payoutsReady, m.payoutsMoved, m.hasPayouts, m.checkoutMode], [false, true, false, 'cart']);
+  assert.equal((await t.h.publicSettings()).checkoutMode, 'cart');
+  for (const [u, n] of [[seller, 11], [sel2, 12]]) {
+    await t.h.connectOnboard(u);
+    await t.h.syncAccount({ id: cart.calls.accounts.length && 'acct_c' + n, details_submitted: true, payouts_enabled: true, metadata: { richgxth_uid: u.uid } }, 'cart');
+  }
+  assert.deepEqual(cart.calls.accounts[0].capabilities, { transfers: { requested: true } });
+  assert.equal(cart.calls.accounts[0].controller.losses.payments, 'application');
+  assert.equal(t.db.read(`listings/${a}`).active, true);
+  assert.equal(t.db.read('users/sel').stripeAccountId, 'acct_1'); // the old account is kept
+  // the owner's cut goes to the admin's payout account, which isn't set up yet
+  await t.h.setOwnerPayout(admin);
+  // one payment for both sellers
+  await assert.rejects(t.h.checkout(seller, { items: [{ id: a }, { id: b }] }), /your own listing/);
+  const r = await t.h.checkout(buyer, { items: [{ id: a }, { id: b }] });
+  const s = cart.calls.sessions.at(-1);
+  assert.equal(s.line_items.length, 2);
+  assert.equal(s.payment_intent_data.transfer_group, r.orderId);
+  assert.equal(s.payment_intent_data.application_fee_amount, undefined);
+  assert.equal(s._account, undefined);
+  assert.equal(t.stripe.calls.sessions.length, 0); // nothing on the old account
+  const c = t.db.read(`carts/${r.orderId}`);
+  assert.equal(c.orderIds.length, 2);
+  assert.equal(c.total, 6000);
+  const o1 = t.db.read(`orders/${c.orderIds[0]}`);
+  assert.deepEqual(o1.transfers, { seller: { uid: 'sel', amount: 2550, status: 'planned' }, owner: { uid: 'adm', amount: 45, status: 'planned' } });
+  // paid: the old account's webhook ignores it; RichGXTH's handles it once
+  const ev = { type: 'checkout.session.completed', data: { object: { id: s.id, payment_status: 'paid', payment_intent: 'pi_9', amount_total: 6000, metadata: s.metadata } } };
+  assert.equal(await t.h.handleEvent(ev), 'ignored');
+  assert.equal(await t.h.handleEvent(ev, 'cart'), 'paid');
+  assert.equal(await t.h.handleEvent(ev, 'cart'), 'duplicate');
+  assert.equal(t.db.read(`orders/${c.orderIds[1]}`).status, 'paid');
+  assert.ok(t.db.read(`purchases/buy_${b}`));
+  assert.equal(cart.calls.transfers.length, 2);
+  assert.deepEqual(cart.calls.transfers.map(x => [x.amount, x.destination, x.source_transaction, x._key]),
+    [[2550, 'acct_c11', 'ch_pi_9', `tr_${c.orderIds[0]}_seller`], [2550, 'acct_c12', 'ch_pi_9', `tr_${c.orderIds[1]}_seller`]]);
+  let o = t.db.read(`orders/${c.orderIds[0]}`);
+  assert.deepEqual([o.transfers.seller.status, o.transfers.owner.status, o.transfersDone], ['sent', 'waiting', false]);
+  // the admin sets up their payout account: the owner's cut goes out
+  await t.h.connectOnboard(admin);
+  cart.calls.failTransfers = true;
+  await t.h.syncAccount({ id: 'acct_cadm', details_submitted: true, payouts_enabled: true, metadata: { richgxth_uid: 'adm' } }, 'cart');
+  o = t.db.read(`orders/${c.orderIds[0]}`);
+  assert.equal(o.transfers.owner.status, 'failed');
+  assert.match(o.transfers.owner.note, /Insufficient/);
+  cart.calls.failTransfers = false;
+  await assert.rejects(t.h.retryTransfers(seller, {}), /Admins only/);
+  const rt = await t.h.retryTransfers(admin, {});
+  assert.equal(rt.tried, 2);
+  assert.equal(cart.calls.transfers.length, 4);
+  o = t.db.read(`orders/${c.orderIds[0]}`);
+  assert.deepEqual([o.transfers.owner.status, o.transfers.owner.destination, o.transfersDone], ['sent', 'acct_cadm', true]);
+  const e = await t.h.adminEarnings(admin);
+  assert.equal(e.rows[0].transfers.seller.status, 'sent');
+  // switching back puts the old accounts back in charge
+  await t.h.setCheckoutMode(admin, { mode: 'direct' });
+  assert.equal(t.db.read('users/sel').payoutsReady, true);
+  assert.equal(t.db.read(`listings/${a}`).active, true);
+});
+
+test('single-cart checkout: a seller who isn’t set up blocks checkout; an expired cart expires its orders', async () => {
+  const cart = makeStripe();
+  const t = setup({ cartStripe: cart });
+  await t.h.connectShopify(seller, SHOP);
+  await t.h.connectOnboard(seller);
+  await t.h.syncAccount({ id: 'acct_1', details_submitted: true, charges_enabled: true, metadata: { richgxth_uid: 'sel' } });
+  const { id } = await t.h.saveListing(seller, beat);
+  await t.h.setCheckoutMode(admin, { mode: 'cart' });
+  t.db.put(`listings/${id}`, { ...t.db.read(`listings/${id}`), active: true }); // a stale live listing
+  await assert.rejects(t.h.checkout(buyer, { items: [{ id }] }), /can’t take payments/);
+  await t.h.syncAccount({ id: 'acct_c', details_submitted: true, payouts_enabled: true, metadata: { richgxth_uid: 'sel' } }, 'cart');
+  const r = await t.h.checkout(buyer, { items: [{ id }] });
+  const s = cart.calls.sessions.at(-1);
+  assert.equal(await t.h.handleEvent({ type: 'checkout.session.expired', data: { object: { id: s.id, metadata: s.metadata } } }, 'cart'), 'expired');
+  const c = t.db.read(`carts/${r.orderId}`);
+  assert.equal(c.status, 'expired');
+  assert.equal(t.db.read(`orders/${c.orderIds[0]}`).status, 'expired');
+  // no owner chosen: the owner's cut waits
+  const r2 = await t.h.checkout(buyer, { items: [{ id }] });
+  const s2 = cart.calls.sessions.at(-1);
+  await t.h.handleEvent({ type: 'checkout.session.completed', data: { object: { id: s2.id, payment_status: 'paid', payment_intent: 'pi_2', metadata: s2.metadata } } }, 'cart');
+  const o = t.db.read(`orders/${t.db.read(`carts/${r2.orderId}`).orderIds[0]}`);
+  assert.deepEqual([o.transfers.seller.status, o.transfers.owner.status, o.transfers.owner.note], ['sent', 'waiting', 'no owner payout account chosen yet']);
 });

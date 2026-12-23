@@ -7,6 +7,8 @@
 // Settings (wrangler.toml [vars] + `wrangler secret put`):
 //   FIREBASE_PROJECT_ID, APP_URL, ALLOWED_ORIGINS, ADMIN_EMAILS
 //   FIREBASE_SERVICE_ACCOUNT, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, DOWNLOAD_SECRET (secrets)
+//   RICHGXTH_STRIPE_SECRET_KEY, RICHGXTH_STRIPE_WEBHOOK_SECRET (secrets, optional): RichGXTH's own Stripe
+//     account, for single-cart checkout; its webhook goes to POST /stripe-webhook/cart
 //   MEDIA (R2 bucket binding)
 import { makeHandlers } from './handlers.js';
 import { makeFirestore, FieldValue } from './lib/firestore-rest.js';
@@ -17,6 +19,9 @@ const ACTIONS = {
   me: (h, u) => h.me(u),
   saveBundle: (h, u, d) => h.saveBundle(u, d),
   adminEarnings: (h, u) => h.adminEarnings(u),
+  setCheckoutMode: (h, u, d) => h.setCheckoutMode(u, d),
+  setOwnerPayout: (h, u) => h.setOwnerPayout(u),
+  retryTransfers: (h, u, d) => h.retryTransfers(u, d),
   adminHome: (h, u) => h.adminHome(u),
   setArtistOfMonth: (h, u, d) => h.setArtistOfMonth(u, d),
   setRoster: (h, u, d) => h.setRoster(u, d),
@@ -69,14 +74,15 @@ function makeSigner(secret) {
 
 let cached = null;
 export function setup(env, deps = {}) {
-  const key = [env.FIREBASE_PROJECT_ID, env.APP_URL, env.STRIPE_SECRET_KEY?.slice(-6), env.ADMIN_EMAILS, env.DOWNLOAD_SECRET?.slice(-6), !!env.MEDIA].join('|');
+  const key = [env.FIREBASE_PROJECT_ID, env.APP_URL, env.STRIPE_SECRET_KEY?.slice(-6), env.RICHGXTH_STRIPE_SECRET_KEY?.slice(-6), env.ADMIN_EMAILS, env.DOWNLOAD_SECRET?.slice(-6), !!env.MEDIA].join('|');
   if (cached?.key === key && !deps.fetch) return cached;
   const f = deps.fetch || fetch;
   const getToken = makeServiceAccountAuth(env.FIREBASE_SERVICE_ACCOUNT, { fetch: f });
   const db = makeFirestore({ projectId: env.FIREBASE_PROJECT_ID, getToken, fetch: f });
   const stripe = makeStripe(env.STRIPE_SECRET_KEY, { fetch: f, apiBase: deps.stripeBase });
   const media = env.MEDIA ? { head: k => env.MEDIA.head(k) } : null;
-  const handlers = makeHandlers({ db, stripe, FieldValue, appUrl: String(env.APP_URL || '').replace(/\/$/, ''), adminEmails: env.ADMIN_EMAILS || '', now: deps.now, media, sign: makeSigner(env.DOWNLOAD_SECRET), fetch: f });
+  const cartStripe = env.RICHGXTH_STRIPE_SECRET_KEY ? makeStripe(env.RICHGXTH_STRIPE_SECRET_KEY, { fetch: f, apiBase: deps.cartStripeBase || deps.stripeBase }) : null;
+  const handlers = makeHandlers({ db, stripe, cartStripe, FieldValue, appUrl: String(env.APP_URL || '').replace(/\/$/, ''), adminEmails: env.ADMIN_EMAILS || '', now: deps.now, media, sign: makeSigner(env.DOWNLOAD_SECRET), fetch: f });
   const verify = makeIdTokenVerifier(env.FIREBASE_PROJECT_ID, { fetch: f, now: deps.now, jwksUrl: deps.jwksUrl });
   cached = { key, handlers, verify, db, stripe };
   return cached;
@@ -125,7 +131,7 @@ export async function handleRequest(req, env, deps) {
     const has = k => !!String(env[k] || '').trim();
     return json({
       ok: true, service: 'richgxth-api', project: env.FIREBASE_PROJECT_ID || null,
-      configured: { firebaseServiceAccount: has('FIREBASE_SERVICE_ACCOUNT'), stripeSecretKey: has('STRIPE_SECRET_KEY'), stripeWebhookSecret: has('STRIPE_WEBHOOK_SECRET'), downloadSecret: has('DOWNLOAD_SECRET'), mediaBucket: !!env.MEDIA },
+      configured: { firebaseServiceAccount: has('FIREBASE_SERVICE_ACCOUNT'), stripeSecretKey: has('STRIPE_SECRET_KEY'), stripeWebhookSecret: has('STRIPE_WEBHOOK_SECRET'), cartStripeKey: has('RICHGXTH_STRIPE_SECRET_KEY'), cartWebhookSecret: has('RICHGXTH_STRIPE_WEBHOOK_SECRET'), downloadSecret: has('DOWNLOAD_SECRET'), mediaBucket: !!env.MEDIA },
       stripeMode: /^sk_live_/.test(env.STRIPE_SECRET_KEY || '') ? 'live' : /^sk_test_/.test(env.STRIPE_SECRET_KEY || '') ? 'test' : null,
     }, 200, cors);
   }
@@ -190,12 +196,13 @@ export async function handleRequest(req, env, deps) {
   try { getApp(); }
   catch (e) { console.error('Setup failed:', e.message); return json({ error: { code: 'internal', message: `Selling isn’t set up on the server yet: ${e.message}` } }, 500, cors); }
 
-  if (url.pathname === '/stripe-webhook') {
+  if (url.pathname === '/stripe-webhook' || url.pathname === '/stripe-webhook/cart') {
+    const which = url.pathname.endsWith('/cart') ? 'cart' : 'direct';
     const raw = await req.text();
-    const secrets = String(env.STRIPE_WEBHOOK_SECRET || '').split(',').map(s => s.trim()).filter(Boolean);
+    const secrets = String((which === 'cart' ? env.RICHGXTH_STRIPE_WEBHOOK_SECRET : env.STRIPE_WEBHOOK_SECRET) || '').split(',').map(s => s.trim()).filter(Boolean);
     const event = await verifyWebhook(raw, req.headers.get('Stripe-Signature'), secrets, { now: deps?.now });
     if (!event) return new Response('Invalid signature', { status: 400 });
-    try { await app.handlers.handleEvent(event); return json({ received: true }, 200); }
+    try { await app.handlers.handleEvent(event, which); return json({ received: true }, 200); }
     catch (e) { console.error('Webhook failed', event.type, e.message); return new Response('Webhook handler failed', { status: 500 }); } // Stripe retries
   }
 

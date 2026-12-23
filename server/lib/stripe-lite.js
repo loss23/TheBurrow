@@ -24,6 +24,7 @@ export function makeStripe(secretKey, { fetch: f = fetch, apiBase = 'https://api
         ...(params ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
         ...(opts.stripeAccount ? { 'Stripe-Account': opts.stripeAccount } : {}),
         ...(opts.version ? { 'Stripe-Version': opts.version } : {}),
+        ...(opts.idempotencyKey ? { 'Idempotency-Key': opts.idempotencyKey } : {}),
       },
       body: params ? formEncode(params).toString() : undefined,
     });
@@ -41,6 +42,8 @@ export function makeStripe(secretKey, { fetch: f = fetch, apiBase = 'https://api
     accountLinks: { create: p => call('POST', '/v1/account_links', p) },
     checkout: { sessions: { create: (p, o) => call('POST', '/v1/checkout/sessions', p, o) } },
     refunds: { create: (p, o) => call('POST', '/v1/refunds', p, o) },
+    paymentIntents: { retrieve: id => call('GET', `/v1/payment_intents/${encodeURIComponent(id)}`) },
+    transfers: { create: (p, o) => call('POST', '/v1/transfers', p, o) },
     platformAccount: () => call('GET', '/v1/account'),
   };
 }

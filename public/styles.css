@@ -878,3 +878,9 @@ section.block + section.block::before { background: var(--pink) !important; heig
 
 .sizes .check { border-radius: 0 !important; font-family: var(--display); text-transform: uppercase; }
 .sizes .check:has(input:checked) { background: var(--pink); color: #000; }
+.cart-total { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; margin-top: 28px; padding-top: 18px; border-top: 2px solid var(--pink); }
+.cart-total .salt { font-size: 40px; }
+.transfer-pill { display: inline-block; font-family: var(--display); font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; padding: 1px 6px; border: 1px solid var(--line); margin-right: 4px; white-space: nowrap; }
+.transfer-pill.sent { border-color: var(--pink); }
+.transfer-pill.waiting, .transfer-pill.planned { color: #fff; }
+.transfer-pill.failed { background: #fff; color: #000; border-color: #fff; }

@@ -128,6 +128,37 @@ export function checkListing(d = {}) {
 
 // Prices a cart against the stored listings. Every item must come from the same seller
 // (one Stripe Checkout per seller). purchased = Set of listing ids the buyer already owns.
+// Single-cart checkout: the cart is split into one order per seller (official RichGXTH items are
+// their own group), each quoted on its own, and paid for in one go.
+export function quoteCart(items, listings, purchased = new Set(), settings = DEFAULT_SETTINGS) {
+  const byKey = new Map();
+  for (const it of Array.isArray(items) ? items.slice(0, 30) : []) {
+    const l = listings[it?.id];
+    if (!l || !l.active) return { error: 'Something in your cart isn’t for sale anymore. Remove it and try again.' };
+    const key = l.official ? 'official' : l.sellerId;
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push(it);
+  }
+  if (!byKey.size) return { error: 'Your cart is empty.' };
+  if (byKey.size > 10) return { error: 'That’s a lot of sellers in one cart. Check out up to 10 at a time.' };
+  const groups = [];
+  for (const its of byKey.values()) {
+    const q = quote(its, listings, purchased, settings);
+    if (q.error) return q;
+    groups.push(q);
+  }
+  return { groups, total: groups.reduce((n, g) => n + g.total, 0), shipping: groups.some(g => g.shipping) };
+}
+
+// The transfers one paid cart order owes: the seller's share (community items) and the owner's cut.
+export function transferPlan(order, ownerUid) {
+  const sp = order.split || {};
+  const out = {};
+  if (!order.official && sp.seller > 0) out.seller = { uid: order.sellerId, amount: sp.seller, status: 'planned' };
+  if (sp.owner > 0) out.owner = { uid: ownerUid || null, amount: sp.owner, status: 'planned' };
+  return out;
+}
+
 export function quote(items, listings, purchased = new Set(), settings = DEFAULT_SETTINGS) {
   const lines = [];
   let seller = null;

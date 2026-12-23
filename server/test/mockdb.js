@@ -67,17 +67,19 @@ export function makeDb() {
 }
 
 export function makeStripe() {
-  const calls = { sessions: [], refunds: [], accounts: [] };
+  const calls = { sessions: [], refunds: [], accounts: [], transfers: [] };
   let n = 0;
   return {
     calls,
     accounts: {
       create: async o => { calls.accounts.push(o); return { id: 'acct_' + (++n) }; },
-      retrieve: async id => ({ id, details_submitted: true, charges_enabled: true, capabilities: { card_payments: 'active' }, metadata: {} }),
+      retrieve: async id => ({ id, details_submitted: true, charges_enabled: true, payouts_enabled: true, capabilities: { card_payments: 'active', transfers: 'active' }, metadata: {} }),
       createLoginLink: async id => ({ url: 'https://connect.stripe.test/login/' + id }),
     },
     accountLinks: { create: async o => ({ url: 'https://connect.stripe.test/onboard/' + o.account }) },
     checkout: { sessions: { create: async (o, opts) => { const s = { id: 'cs_' + (++n), url: 'https://checkout.stripe.test/' + n, ...o, _account: opts?.stripeAccount }; calls.sessions.push(s); return s; } } },
+    paymentIntents: { retrieve: async id => ({ id, latest_charge: 'ch_' + id }) },
+    transfers: { create: async (o, opts) => { if (calls.failTransfers) { const e = new Error('Insufficient funds'); e.type = 'StripeError'; throw e; } calls.transfers.push({ ...o, _key: opts?.idempotencyKey }); return { id: 'tr_' + (++n) }; } },
     refunds: { create: async (o, opts) => { calls.refunds.push({ ...o, _account: opts?.stripeAccount }); return { id: 're_' + (++n) }; } },
   };
 }
