@@ -62,7 +62,7 @@ export function checkApplication(d = {}) {
   const name = clean(d.name, 40);
   if (name.length < 2) return { error: 'Enter the name you go by.' };
   const type = String(d.type || '');
-  if (!SELLER_TYPES[type]) return { error: 'Pick what you are: artist, producer or merch brand.' };
+  if (!Object.hasOwn(SELLER_TYPES, type)) return { error: 'Pick what you are: artist, producer or merch brand.' };
   const position = clean(d.position, 40);
   if (!position) return { error: 'Enter your position, like Rapper or Producer.' };
   const withWho = clean(d.with, 60) || 'Independent';
@@ -86,7 +86,7 @@ export function checkApplication(d = {}) {
 // what a seller can change about their role from the admin page
 export function checkRole(d = {}) {
   const out = {};
-  if (d.type !== undefined) { if (!SELLER_TYPES[d.type]) return { error: 'Pick artist, producer or merch brand.' }; out.type = d.type; }
+  if (d.type !== undefined) { if (!Object.hasOwn(SELLER_TYPES, d.type)) return { error: 'Pick artist, producer or merch brand.' }; out.type = d.type; }
   if (d.position !== undefined) { const p = clean(d.position, 40); if (!p) return { error: 'Enter a position.' }; out.position = p; }
   if (d.with !== undefined) out.with = clean(d.with, 60) || 'Independent';
   return { role: out };
@@ -436,8 +436,8 @@ export function checkTheme(t = {}) {
     if (!HEX.test(v)) return { error: 'Colors must be picked from the color picker.' };
     out[k] = v;
   }
-  if (t.font !== undefined) { if (!FONTS[t.font]) return { error: 'Pick one of the fonts.' }; out.font = t.font; }
-  if (t.pattern !== undefined) { if (!PATTERNS[t.pattern]) return { error: 'Pick one of the backgrounds.' }; out.pattern = t.pattern; }
+  if (t.font !== undefined) { if (!Object.hasOwn(FONTS, t.font)) return { error: 'Pick one of the fonts.' }; out.font = t.font; }
+  if (t.pattern !== undefined) { if (!Object.hasOwn(PATTERNS, t.pattern)) return { error: 'Pick one of the backgrounds.' }; out.pattern = t.pattern; }
   return { theme: out };
 }
 
@@ -476,7 +476,7 @@ export function checkComment(text) {
 // avatar and banner are small JPEG/PNG/WebP data URLs (the browser shrinks them first)
 export const PROFILE_IMAGE_MAX = { avatar: 120_000, banner: 400_000 };
 export function checkProfileImage(kind, dataUrl) {
-  if (!PROFILE_IMAGE_MAX[kind]) return { error: 'Unknown picture.' };
+  if (!Object.hasOwn(PROFILE_IMAGE_MAX, kind)) return { error: 'Unknown picture.' };
   const v = String(dataUrl || '');
   if (!v) return { image: null };
   if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(v)) return { error: 'That picture didn’t come through. Try a JPG or PNG.' };

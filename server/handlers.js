@@ -23,6 +23,13 @@ export function makeHandlers({ db, stripe, cartStripe = null, FieldValue, appUrl
   const ts = () => FieldValue.serverTimestamp();
   const inc = n => FieldValue.increment(n);
   const get = async path => { const s = await db.doc(path).get(); return s.exists ? { id: s.id, ...s.data() } : null; };
+  // a document id from a request: letters, digits, _ and - only, so it can't reach another collection
+  const idOf = (v, optional = false) => {
+    const s = String(v ?? '');
+    if (!s && optional) return null;
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(s)) fail('not-found', 'That doesn’t exist.');
+    return s;
+  };
   const admins = String(adminEmails).split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
   const isAdmin = user => !!(user.emailVerified && user.email && admins.includes(user.email.toLowerCase()));
   const displayName = (u, user) => (u?.displayName || user.name || (user.email || '').split('@')[0] || 'Someone').slice(0, 40);
@@ -212,8 +219,8 @@ export function makeHandlers({ db, stripe, cartStripe = null, FieldValue, appUrl
   }
 
   async function deleteComment(user, data = {}) {
-    const id = String(data.id || '');
-    const c = id && await get(`comments/${id}`);
+    const id = idOf(data.id);
+    const c = await get(`comments/${id}`);
     if (!c) fail('not-found', 'That comment is already gone.');
     if (c.authorUid !== user.uid && c.profileUid !== user.uid && !isAdmin(user)) fail('permission-denied', 'Only the profile owner, the writer or an admin can delete this.');
     await db.doc(`comments/${id}`).delete();
@@ -527,6 +534,27 @@ export function makeHandlers({ db, stripe, cartStripe = null, FieldValue, appUrl
     return { synced, removed, syncedAt: at };
   }
 
+  // A store address belongs to one RichGXTH account, so nobody can connect someone else's store and
+  // sell its merch. The first account to connect it keeps it until they disconnect.
+  async function claimDomains(owner, domains) {
+    const list = [...new Set(domains.filter(Boolean).map(d => String(d).toLowerCase()))];
+    await db.runTransaction(async tx => {
+      const refs = list.map(d => db.doc(`shopDomains/${d}`));
+      const docs = await Promise.all(refs.map(r => tx.get(r)));
+      docs.forEach((d, i) => { if (d.exists && d.data().owner !== owner) fail('failed-precondition', `${list[i]} is already connected to another RichGXTH account. If it’s your store, contact RichGXTH.`); });
+      refs.forEach(r => tx.set(r, { owner, at: now() }));
+    });
+  }
+  async function releaseDomains(owner, info) {
+    for (const d of [info?.domain, info?.apiDomain]) {
+      if (!d) continue;
+      const c = await get(`shopDomains/${d}`);
+      if (c?.owner === owner) await db.doc(`shopDomains/${d}`).delete();
+    }
+  }
+  const shopOwnerKey = (user, official) => official ? 'official' : user.uid;
+  async function previousShop(user, official) { return official ? await get('config/officialShop') : (await get(`users/${user.uid}`))?.shopify; }
+
   async function connectShopify(user, data = {}) {
     const official = !!data.official;
     if (official && !isAdmin(user)) fail('permission-denied', 'Only RichGXTH’s admins can connect the official store.');
@@ -546,6 +574,9 @@ export function makeHandlers({ db, stripe, cartStripe = null, FieldValue, appUrl
     const missing = L.SHOPIFY_SCOPES.filter(s => !has(s));
     if (missing.length) fail('invalid-argument', `Your Shopify app is missing these permissions: ${missing.join(', ')}. Add them to the app’s access scopes, release a new version, approve it on your store, then connect again.`);
     const info = { domain: c.shop.domain, apiDomain: c.shop.domain, autoOrders: true, shopName: String(d.shop?.name || c.shop.domain).slice(0, 80), currency: d.shop?.currencyCode || null, connectedAt: now() };
+    const prev = await previousShop(user, official);
+    await claimDomains(shopOwnerKey(user, official), [info.domain]);
+    if (prev && prev.domain !== info.domain) await releaseDomains(shopOwnerKey(user, official), prev);
     if (official) {
       await db.doc('config/officialShop').set({ ...info, by: user.uid });
       await db.doc('configPrivate/officialShop').set(cred);
@@ -564,6 +595,9 @@ export function makeHandlers({ db, stripe, cartStripe = null, FieldValue, appUrl
     await storefrontProducts(domain); // checks the store is reachable and public
     const m = await storefrontInfo(domain);
     const info = { domain, apiDomain: m.myshopify || null, autoOrders: false, shopName: String(m.name || domain).slice(0, 80), currency: m.currency || null, connectedAt: now() };
+    const prev = await previousShop(user, official);
+    await claimDomains(shopOwnerKey(user, official), [info.domain, info.apiDomain]);
+    if (prev && prev.domain !== info.domain) await releaseDomains(shopOwnerKey(user, official), prev);
     if (official) {
       await db.doc('config/officialShop').set({ ...info, by: user.uid });
       await db.doc('configPrivate/officialShop').set({});
@@ -581,6 +615,7 @@ export function makeHandlers({ db, stripe, cartStripe = null, FieldValue, appUrl
   async function disconnectShopify(user, data = {}) {
     const official = !!data.official;
     if (official && !isAdmin(user)) fail('permission-denied', 'Only RichGXTH’s admins can disconnect the official store.');
+    await releaseDomains(shopOwnerKey(user, official), await previousShop(user, official));
     if (official) {
       await db.doc('config/officialShop').delete();
       await db.doc('configPrivate/officialShop').delete();
@@ -667,7 +702,7 @@ export function makeHandlers({ db, stripe, cartStripe = null, FieldValue, appUrl
   }
 
   async function resendToShopify(user, data = {}) {
-    const o = await get(`orders/${String(data.orderId || '')}`);
+    const o = await get(`orders/${idOf(data.orderId)}`);
     if (!o) fail('not-found', 'That order doesn’t exist.');
     const mine = o.official ? isAdmin(user) : o.sellerId === user.uid;
     if (!mine) fail('permission-denied', 'That isn’t your order.');
@@ -678,7 +713,7 @@ export function makeHandlers({ db, stripe, cartStripe = null, FieldValue, appUrl
 
   // show or hide a listing (Shopify merch can't be edited here; it follows the store)
   async function setListed(user, data = {}) {
-    const l = await get(`listings/${String(data.id || '')}`);
+    const l = await get(`listings/${idOf(data.id)}`);
     if (!l) fail('not-found', 'That listing doesn’t exist.');
     if (l.sellerId !== user.uid && !isAdmin(user)) fail('permission-denied', 'That isn’t your listing.');
     const listed = !!data.listed;
@@ -848,12 +883,13 @@ export function makeHandlers({ db, stripe, cartStripe = null, FieldValue, appUrl
     const c = L.checkListing(data);
     if (c.error) fail('invalid-argument', c.error);
     if (c.listing.type === 'merch') fail('invalid-argument', 'Merch comes straight from your Shopify store. Add it there and press Sync now.');
-    const official = !!data.official;
-    if (official && !isAdmin(user)) fail('permission-denied', 'Only RichGXTH’s admins can post official drops.');
-    if (!official) await requireSeller(user);
-    const id = data.id ? String(data.id) : null;
+    const id = idOf(data.id, true);
     const old = id ? await get(`listings/${id}`) : null;
     if (id && !old) fail('not-found', 'That listing doesn’t exist.');
+    // editing keeps the listing official (or not); only a new listing takes the flag from the form
+    const official = old ? !!old.official : !!data.official;
+    if (official && !isAdmin(user)) fail('permission-denied', 'Only RichGXTH’s admins can post official drops.');
+    if (!official) await requireSeller(user);
     if (old?.source === 'shopify') fail('invalid-argument', 'This item comes from Shopify. Change it in your Shopify store.');
     if (old && old.sellerId !== user.uid && !isAdmin(user)) fail('permission-denied', 'That isn’t your listing.');
     if (old && old.type !== c.listing.type) fail('invalid-argument', 'A listing can’t change type. Make a new one instead.');
@@ -892,7 +928,7 @@ export function makeHandlers({ db, stripe, cartStripe = null, FieldValue, appUrl
     const official = !!data.official;
     if (official && !isAdmin(user)) fail('permission-denied', 'Only RichGXTH’s admins can make official bundles.');
     if (!official) await requireSeller(user);
-    const id = data.id ? String(data.id) : null;
+    const id = idOf(data.id, true);
     const old = id ? await get(`listings/${id}`) : null;
     if (id && (!old || old.type !== 'bundle' || old.deleted)) fail('not-found', 'That bundle doesn’t exist.');
     if (old && old.sellerId !== user.uid && !isAdmin(user)) fail('permission-denied', 'That isn’t your bundle.');
@@ -923,7 +959,7 @@ export function makeHandlers({ db, stripe, cartStripe = null, FieldValue, appUrl
   }
 
   async function deleteListing(user, data = {}) {
-    const l = await get(`listings/${String(data.id || '')}`);
+    const l = await get(`listings/${idOf(data.id)}`);
     if (!l) fail('not-found', 'That listing doesn’t exist.');
     if (l.sellerId !== user.uid && !isAdmin(user)) fail('permission-denied', 'That isn’t your listing.');
     // kept, not erased: past buyers still need their downloads
@@ -1052,7 +1088,7 @@ export function makeHandlers({ db, stripe, cartStripe = null, FieldValue, appUrl
   // admin: try again for one order, or every order with money still owed
   async function retryTransfers(user, data = {}) {
     if (!isAdmin(user)) fail('permission-denied', 'Admins only.');
-    const ids = data.orderId ? [String(data.orderId)] : (await db.collection('orders').where('transfersDone', '==', false).get()).docs.map(d => d.id);
+    const ids = data.orderId ? [idOf(data.orderId)] : (await db.collection('orders').where('transfersDone', '==', false).get()).docs.map(d => d.id);
     const out = {};
     for (const id of ids.slice(0, 200)) out[id] = await sendTransfers(id);
     return { tried: Object.keys(out).length, orders: out };
@@ -1191,7 +1227,7 @@ export function makeHandlers({ db, stripe, cartStripe = null, FieldValue, appUrl
   }
 
   async function markShipped(user, data = {}) {
-    const o = await get(`orders/${String(data.orderId || '')}`);
+    const o = await get(`orders/${idOf(data.orderId)}`);
     if (!o) fail('not-found', 'That order doesn’t exist.');
     const mine = o.official ? isAdmin(user) : o.sellerId === user.uid;
     if (!mine) fail('permission-denied', 'That isn’t your order.');
@@ -1209,7 +1245,7 @@ export function makeHandlers({ db, stripe, cartStripe = null, FieldValue, appUrl
 
   // ---------- downloads ----------
   async function downloadLink(user, data = {}) {
-    const id = String(data.listingId || '');
+    const id = idOf(data.listingId);
     const l = await get(`listings/${id}`);
     if (!l || !L.DIGITAL.has(l.type)) fail('not-found', 'That file doesn’t exist.');
     const owns = l.sellerId === user.uid || isAdmin(user) || !!(await get(`purchases/${user.uid}_${id}`));
@@ -1220,13 +1256,29 @@ export function makeHandlers({ db, stripe, cartStripe = null, FieldValue, appUrl
   }
 
   // checks a /dl link made above and returns { key, filename } for the private file
+  // compares without leaking how many characters matched
+  const sameString = (a, b) => { if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
   async function resolveDownload(id, uid, exp, s) {
     if (!(Number(exp) > now() / 1000)) return null;
-    if (s !== await sign(`${id}.${uid}.${exp}`)) return null;
+    if (!sameString(String(s), await sign(`${id}.${uid}.${exp}`))) return null;
     const [l, p] = await Promise.all([get(`listings/${id}`), get(`listingsPrivate/${id}`)]);
     if (!l || !p?.fileKey) return null;
     const ext = (p.fileKey.match(/\.([a-z0-9]{1,5})$/i) || [, 'bin'])[1];
     return { key: p.fileKey, filename: `${l.title.replace(/[^\w\- ]+/g, '').trim() || 'download'}.${ext}` };
+  }
+
+  // ---------- uploads ----------
+  // Only approved sellers (and admins) can upload, with a daily limit so storage can't be run up.
+  const UPLOAD_DAY = { files: 150, bytes: 3e9 };
+  async function allowUpload(user, size) {
+    await requireSeller(user);
+    const ref = db.doc(`uploadQuota/${user.uid}_${L.dayKey(now())}`);
+    await db.runTransaction(async tx => {
+      const q = (await tx.get(ref)).data() || {};
+      if ((q.files || 0) + 1 > UPLOAD_DAY.files || (q.bytes || 0) + size > UPLOAD_DAY.bytes) fail('resource-exhausted', 'You’ve hit today’s upload limit. Try again tomorrow, or ask RichGXTH to raise it.');
+      tx.set(ref, { uid: user.uid, files: (q.files || 0) + 1, bytes: (q.bytes || 0) + size, at: now() });
+    });
+    return true;
   }
 
   // ---------- upcoming drops (admins announce them; shown on the Drops page) ----------
@@ -1234,7 +1286,7 @@ export function makeHandlers({ db, stripe, cartStripe = null, FieldValue, appUrl
     if (!isAdmin(user)) fail('permission-denied', 'Only RichGXTH’s admins can announce drops.');
     const c = L.checkDrop(data, now());
     if (c.error) fail('invalid-argument', c.error);
-    const ref = data.id ? db.doc(`drops/${String(data.id)}`) : db.collection('drops').doc();
+    const ref = data.id ? db.doc(`drops/${idOf(data.id)}`) : db.collection('drops').doc();
     await ref.set({ ...c.drop, updatedAt: ts() }, { merge: true });
     return { id: ref.id };
   }
@@ -1244,13 +1296,13 @@ export function makeHandlers({ db, stripe, cartStripe = null, FieldValue, appUrl
     if (!isAdmin(user)) fail('permission-denied', 'Only RichGXTH’s admins can add shows.');
     const c = L.checkShow(data, now());
     if (c.error) fail('invalid-argument', c.error);
-    const ref = data.id ? db.doc(`shows/${String(data.id)}`) : db.collection('shows').doc();
+    const ref = data.id ? db.doc(`shows/${idOf(data.id)}`) : db.collection('shows').doc();
     await ref.set({ ...c.show, updatedAt: ts() }, { merge: true });
     return { id: ref.id };
   }
   async function deleteShow(user, data = {}) {
     if (!isAdmin(user)) fail('permission-denied', 'Only RichGXTH’s admins can remove shows.');
-    await db.doc(`shows/${String(data.id || '')}`).delete();
+    await db.doc(`shows/${idOf(data.id)}`).delete();
     return { ok: true };
   }
   // shows from earlier today on (a show stays up until the next day), soonest first
@@ -1263,9 +1315,9 @@ export function makeHandlers({ db, stripe, cartStripe = null, FieldValue, appUrl
 
   async function deleteDrop(user, data = {}) {
     if (!isAdmin(user)) fail('permission-denied', 'Only RichGXTH’s admins can remove drops.');
-    await db.doc(`drops/${String(data.id || '')}`).delete();
+    await db.doc(`drops/${idOf(data.id)}`).delete();
     return { ok: true };
   }
 
-  return { saveShow, deleteShow, publicShows, setCheckoutMode, setOwnerPayout, retryTransfers, sendTransfers, loadCheckout, saveBundle, adminEarnings, computeHome, publicHome, publicArtists, adminHome, setArtistOfMonth, setRoster, myProfile, saveMyProfile, saveProfileImage, profileImage, publicProfile, postComment, deleteComment, hit, myStats, applySeller, sellerApplications, reviewSeller, saveSettings, publicSettings, loadSettings, syncShopify, syncAll, shopifyProducts, pushToShopify, resendToShopify, setListed, connectShopify, disconnectShopify, saveDrop, deleteDrop, me, saveProfile, connectOnboard, payoutStatus, syncAccount, saveListing, deleteListing, checkout, handleEvent, markShipped, officialOrders, downloadLink, resolveDownload, isAdmin };
+  return { allowUpload, saveShow, deleteShow, publicShows, setCheckoutMode, setOwnerPayout, retryTransfers, sendTransfers, loadCheckout, saveBundle, adminEarnings, computeHome, publicHome, publicArtists, adminHome, setArtistOfMonth, setRoster, myProfile, saveMyProfile, saveProfileImage, profileImage, publicProfile, postComment, deleteComment, hit, myStats, applySeller, sellerApplications, reviewSeller, saveSettings, publicSettings, loadSettings, syncShopify, syncAll, shopifyProducts, pushToShopify, resendToShopify, setListed, connectShopify, disconnectShopify, saveDrop, deleteDrop, me, saveProfile, connectOnboard, payoutStatus, syncAccount, saveListing, deleteListing, checkout, handleEvent, markShipped, officialOrders, downloadLink, resolveDownload, isAdmin };
 }

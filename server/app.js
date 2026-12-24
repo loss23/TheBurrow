@@ -113,6 +113,9 @@ async function serveObject(env, key, req, extra = {}) {
   if (!obj) return new Response('Not found', { status: 404 });
   const h = new Headers(extra);
   obj.writeHttpMetadata(h);
+  // uploaded files are only ever pictures and audio: never let a browser run one as a page
+  h.set('X-Content-Type-Options', 'nosniff');
+  h.set('Content-Security-Policy', "default-src 'none'; sandbox");
   h.set('ETag', obj.httpEtag);
   h.set('Accept-Ranges', 'bytes');
   if (range && obj.range) {
@@ -221,6 +224,7 @@ export async function handleRequest(req, env, deps) {
       const size = Number(req.headers.get('Content-Length'));
       if (!size) return json({ error: { code: 'invalid-argument', message: 'The file is empty.' } }, 400, cors);
       if (size > kind.max) return json({ error: { code: 'invalid-argument', message: `That file is too big (max ${Math.round(kind.max / 1e6)} MB).` } }, 413, cors);
+      await app.handlers.allowUpload(user, size);
       const key = `${kind.prefix}/${user.uid}/${randomId()}.${ext}`;
       await env.MEDIA.put(key, req.body, { httpMetadata: { contentType: type } });
       return json({ key }, 200, cors);

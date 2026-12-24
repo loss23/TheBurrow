@@ -40,9 +40,11 @@ export function makeServiceAccountAuth(serviceAccount, { fetch: f = fetch, now =
 const JWKS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 
 export function makeIdTokenVerifier(projectId, { fetch: f = fetch, now = () => Date.now(), jwksUrl = JWKS_URL } = {}) {
-  let keys = null, keysExp = 0;
+  let keys = null, keysExp = 0, fetchedAt = 0;
   async function getKey(kid) {
-    if (!keys || now() > keysExp || !keys[kid]) {
+    // an unknown key id only triggers a refetch once a minute, so junk tokens can't make us hammer Google
+    if (!keys || now() > keysExp || (!Object.hasOwn(keys, kid) && now() - fetchedAt > 60e3)) {
+      fetchedAt = now();
       const res = await f(jwksUrl);
       if (!res.ok) throw new Error('Couldn’t load Firebase signing keys.');
       const { keys: list } = await res.json();
@@ -51,7 +53,7 @@ export function makeIdTokenVerifier(projectId, { fetch: f = fetch, now = () => D
       for (const k of list) keys[k.kid] = crypto.subtle.importKey('jwk', { kty: k.kty, n: k.n, e: k.e, alg: 'RS256', ext: true }, RS256, false, ['verify']);
       keysExp = now() + age * 1000;
     }
-    return keys[kid];
+    return Object.hasOwn(keys, kid) ? keys[kid] : null;
   }
   return async function verifyIdToken(token) {
     const bad = msg => { const e = new Error(msg); e.code = 'unauthenticated'; throw e; };

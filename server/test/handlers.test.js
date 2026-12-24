@@ -56,6 +56,7 @@ function setup(opts = {}) {
   return { db, stripe, h, shop };
 }
 const SHOP = { domain: 'grave-goods.myshopify.com', token: 'shpat_goodtoken1234567890' };
+const OFFICIAL_SHOP = { domain: 'richgxth-store.myshopify.com', token: 'shpat_goodtoken1234567890', official: true };
 const LINK = { shopifyVariants: { '': 'gid://shopify/ProductVariant/31' }, shopifyTitle: 'Coffin Bounce' };
 const beat = { type: 'beat', title: 'Coffin Bounce', price: 3000, bpm: 140, musicKey: 'F#m', previewKey: 'pub/sel/a.mp3', fileKey: 'priv/sel/a.wav', shopifyVariants: { '': 'gid://shopify/ProductVariant/31' } };
 const tee = { type: 'merch', title: 'RichGXTH Tee', price: 2500, sizes: 'S,M,L', stock: 2 };
@@ -106,7 +107,7 @@ test('uploads must belong to the seller; digital needs preview and file', async 
 
 async function liveSeller(t) {
   await t.h.connectShopify(seller, SHOP);
-  await t.h.connectShopify(admin, { ...SHOP, official: true });
+  await t.h.connectShopify(admin, OFFICIAL_SHOP);
   await t.h.connectOnboard(seller);
   await t.h.syncAccount({ id: 'acct_1', details_submitted: true, charges_enabled: true, metadata: { richgxth_uid: 'sel' } });
 }
@@ -134,7 +135,7 @@ test('community checkout: charged on the seller account with a 15% fee, then dow
 
 test('official merch comes from Shopify: platform account, no fee, shipping, order lands in Shopify', async () => {
   const t = setup();
-  const c = await t.h.connectShopify(admin, { ...SHOP, official: true });
+  const c = await t.h.connectShopify(admin, OFFICIAL_SHOP);
   assert.equal(c.synced, 2);
   const id = 'shp_official_1';
   const tee = t.db.read(`listings/${id}`);
@@ -617,7 +618,7 @@ test('single-cart checkout: switch over, one payment for several sellers, transf
   const sel2 = { uid: 'sel2', name: 'Bone Saw', email: 'b@x.test', emailVerified: true };
   t.db.put('users/sel2', { seller: { status: 'approved', type: 'producer' } });
   const live = async (u, n) => {
-    await t.h.connectShopify(u, SHOP);
+    await t.h.connectShopify(u, { ...SHOP, domain: n === 1 ? SHOP.domain : 'bone-saw.myshopify.com' });
     await t.h.connectOnboard(u);
     await t.h.syncAccount({ id: 'acct_' + n, details_submitted: true, charges_enabled: true, metadata: { richgxth_uid: u.uid } });
     return (await t.h.saveListing(u, { ...beat, title: 'Beat ' + n, previewKey: `pub/${u.uid}/a.mp3`, fileKey: `priv/${u.uid}/a.wav` })).id;
@@ -732,4 +733,43 @@ test('upcoming shows: admins add them with their own links; everyone sees what�
   assert.equal(t.db.read(`shows/${id}`).url, 'https://new.example.com/');
   await t.h.deleteShow(admin, { id });
   assert.equal((await t.h.publicShows()).length, 1);
+});
+
+test('security: one account per store, upload limits, safe ids, official stays official, odd keys', async () => {
+  const t = setup({ now: () => Date.UTC(2026, 11, 24, 12) });
+  const sel2 = { uid: 'sel2', name: 'Bone Saw', email: 'b@x.test', emailVerified: true };
+  t.db.put('users/sel2', { seller: { status: 'approved', type: 'producer' } });
+  // someone else's store can't be connected
+  await t.h.connectShopify(seller, SHOP);
+  await assert.rejects(t.h.connectShopify(sel2, SHOP), /already connected to another RichGXTH account/);
+  await assert.rejects(t.h.connectShopify(admin, { ...SHOP, official: true }), /already connected/);
+  await t.h.connectShopify(seller, SHOP); // reconnecting your own is fine
+  await t.h.disconnectShopify(seller);
+  await t.h.connectShopify(sel2, SHOP); // released on disconnect
+  // switching stores frees the old one
+  await t.h.connectShopify(sel2, { ...SHOP, domain: 'bone-saw.myshopify.com' });
+  await t.h.connectShopify(seller, SHOP);
+  // uploads: approved sellers only, with a daily limit
+  await assert.rejects(t.h.allowUpload(buyer, 1000), /Apply to sell first/);
+  assert.equal(await t.h.allowUpload(seller, 1000), true);
+  await assert.rejects(t.h.allowUpload(seller, 3e9), /upload limit/);
+  // ids from requests can't point into other collections
+  await assert.rejects(t.h.downloadLink(buyer, { listingId: 'x/../../users/sel' }), /doesn’t exist/);
+  await assert.rejects(t.h.markShipped(seller, { orderId: 'a/b' }), /doesn’t exist/);
+  await assert.rejects(t.h.deleteComment(buyer, { id: '' }), /doesn’t exist/);
+  // editing an official beat keeps it official even if the form leaves the flag off
+  await t.h.connectShopify(admin, OFFICIAL_SHOP);
+  t.db.put('media/pub/adm/a.mp3', {}); t.db.put('media/priv/adm/a.wav', {});
+  const { id } = await t.h.saveListing(admin, { ...beat, official: true, previewKey: 'pub/adm/a.mp3', fileKey: 'priv/adm/a.wav' });
+  await t.h.saveListing(admin, { ...beat, id, title: 'Renamed', previewKey: undefined, fileKey: undefined });
+  assert.equal(t.db.read(`listings/${id}`).official, true);
+  // a seller can't sneak the official flag onto their own listing by editing
+  const mine = await t.h.saveListing(seller, beat);
+  await t.h.saveListing(seller, { ...beat, id: mine.id, official: true });
+  assert.equal(t.db.read(`listings/${mine.id}`).official, false);
+  // built-in object names aren't valid choices
+  assert.match(L.checkTheme({ font: 'constructor' }).error, /fonts/);
+  assert.match(L.checkTheme({ pattern: '__proto__' }).error, /backgrounds/);
+  assert.match(L.checkProfileImage('toString', 'data:image/png;base64,AAAA').error, /Unknown/);
+  assert.ok(L.checkApplication({ type: 'constructor', position: 'rapper', name: 'X' }).error);
 });
