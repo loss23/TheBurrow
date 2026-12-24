@@ -714,3 +714,22 @@ test('single-cart checkout: a seller who isn’t set up blocks checkout; an expi
   const o = t.db.read(`orders/${t.db.read(`carts/${r2.orderId}`).orderIds[0]}`);
   assert.deepEqual([o.transfers.seller.status, o.transfers.owner.status, o.transfers.owner.note], ['sent', 'waiting', 'no owner payout account chosen yet']);
 });
+
+test('upcoming shows: admins add them with their own links; everyone sees what’s coming', async () => {
+  const t = setup({ now: () => Date.UTC(2026, 11, 24) });
+  const at = Date.UTC(2027, 0, 10, 2);
+  await assert.rejects(t.h.saveShow(seller, { title: 'X', at }), /admins/);
+  await assert.rejects(t.h.saveShow(admin, { title: '', at }), /name/);
+  await assert.rejects(t.h.saveShow(admin, { title: 'Old', at: Date.UTC(2026, 11, 1) }), /passed/);
+  await assert.rejects(t.h.saveShow(admin, { title: 'Bad', at, url: 'javascript:alert(1)' }), /link/);
+  const { id } = await t.h.saveShow(admin, { title: 'Dead Bunnies live', at, venue: 'The Basement', city: 'Austin, TX', url: 'tix.example.com/db', linkLabel: 'RSVP' });
+  await t.h.saveShow(admin, { title: 'Earlier one', at: at - 864e5 * 3 });
+  t.db.put('shows/gone', { title: 'Last month', at: Date.UTC(2026, 10, 1) });
+  const list = await t.h.publicShows();
+  assert.deepEqual(list.map(s => s.title), ['Earlier one', 'Dead Bunnies live']);
+  assert.deepEqual([list[1].url, list[1].linkLabel, list[1].venue, list[0].url, list[0].linkLabel], ['https://tix.example.com/db', 'RSVP', 'The Basement', '', 'Tickets']);
+  await t.h.saveShow(admin, { id, title: 'Dead Bunnies live', at, url: 'https://new.example.com' });
+  assert.equal(t.db.read(`shows/${id}`).url, 'https://new.example.com/');
+  await t.h.deleteShow(admin, { id });
+  assert.equal((await t.h.publicShows()).length, 1);
+});

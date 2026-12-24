@@ -198,3 +198,4 @@ async function publicGet(path) {
 }
 export const getHome = () => publicGet('/api/home');
 export const getArtists = () => publicGet('/api/artists');
+export const getShows = () => publicGet('/api/shows');

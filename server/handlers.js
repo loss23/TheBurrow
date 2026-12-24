@@ -1239,11 +1239,33 @@ export function makeHandlers({ db, stripe, cartStripe = null, FieldValue, appUrl
     return { id: ref.id };
   }
 
+  // ---------- upcoming shows (admins add them, with their own ticket links) ----------
+  async function saveShow(user, data = {}) {
+    if (!isAdmin(user)) fail('permission-denied', 'Only RichGXTH’s admins can add shows.');
+    const c = L.checkShow(data, now());
+    if (c.error) fail('invalid-argument', c.error);
+    const ref = data.id ? db.doc(`shows/${String(data.id)}`) : db.collection('shows').doc();
+    await ref.set({ ...c.show, updatedAt: ts() }, { merge: true });
+    return { id: ref.id };
+  }
+  async function deleteShow(user, data = {}) {
+    if (!isAdmin(user)) fail('permission-denied', 'Only RichGXTH’s admins can remove shows.');
+    await db.doc(`shows/${String(data.id || '')}`).delete();
+    return { ok: true };
+  }
+  // shows from earlier today on (a show stays up until the next day), soonest first
+  async function publicShows() {
+    const r = await db.collection('shows').get(); // a short list; the client only does == queries
+    const from = now() - 864e5;
+    return r.docs.filter(d => d.data().at >= from).map(d => { const x = d.data(); return { id: d.id, title: x.title, at: x.at, venue: x.venue || '', city: x.city || '', url: x.url || '', linkLabel: x.linkLabel || 'Tickets', note: x.note || '' }; })
+      .sort((a, b) => a.at - b.at).slice(0, 60);
+  }
+
   async function deleteDrop(user, data = {}) {
     if (!isAdmin(user)) fail('permission-denied', 'Only RichGXTH’s admins can remove drops.');
     await db.doc(`drops/${String(data.id || '')}`).delete();
     return { ok: true };
   }
 
-  return { setCheckoutMode, setOwnerPayout, retryTransfers, sendTransfers, loadCheckout, saveBundle, adminEarnings, computeHome, publicHome, publicArtists, adminHome, setArtistOfMonth, setRoster, myProfile, saveMyProfile, saveProfileImage, profileImage, publicProfile, postComment, deleteComment, hit, myStats, applySeller, sellerApplications, reviewSeller, saveSettings, publicSettings, loadSettings, syncShopify, syncAll, shopifyProducts, pushToShopify, resendToShopify, setListed, connectShopify, disconnectShopify, saveDrop, deleteDrop, me, saveProfile, connectOnboard, payoutStatus, syncAccount, saveListing, deleteListing, checkout, handleEvent, markShipped, officialOrders, downloadLink, resolveDownload, isAdmin };
+  return { saveShow, deleteShow, publicShows, setCheckoutMode, setOwnerPayout, retryTransfers, sendTransfers, loadCheckout, saveBundle, adminEarnings, computeHome, publicHome, publicArtists, adminHome, setArtistOfMonth, setRoster, myProfile, saveMyProfile, saveProfileImage, profileImage, publicProfile, postComment, deleteComment, hit, myStats, applySeller, sellerApplications, reviewSeller, saveSettings, publicSettings, loadSettings, syncShopify, syncAll, shopifyProducts, pushToShopify, resendToShopify, setListed, connectShopify, disconnectShopify, saveDrop, deleteDrop, me, saveProfile, connectOnboard, payoutStatus, syncAccount, saveListing, deleteListing, checkout, handleEvent, markShipped, officialOrders, downloadLink, resolveDownload, isAdmin };
 }

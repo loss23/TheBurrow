@@ -884,3 +884,17 @@ section.block + section.block::before { background: var(--pink) !important; heig
 .transfer-pill.sent { border-color: var(--pink); }
 .transfer-pill.waiting, .transfer-pill.planned { color: #fff; }
 .transfer-pill.failed { background: #fff; color: #000; border-color: #fff; }
+/* upcoming shows */
+.show-list { display: flex; flex-direction: column; border-top: 2px solid var(--pink); }
+.show { display: grid; grid-template-columns: 84px 1fr auto; align-items: center; gap: 22px; padding: 18px 0; border-bottom: 2px solid var(--line); }
+.show-date { display: flex; flex-direction: column; align-items: center; font-family: var(--display); text-transform: uppercase; line-height: 0.9; }
+.show-date span { font-size: 20px; color: var(--pink-soft); }
+.show-date b { font-weight: 400; font-size: 54px; }
+.show-main h3 { margin: 0; font-size: clamp(28px, 3.4vw, 40px); }
+.show-main p { margin: 4px 0 0; color: var(--pink-soft); text-transform: uppercase; letter-spacing: 0.04em; font-size: 16px; }
+.show-tba { font-family: var(--display); text-transform: uppercase; color: var(--pink-soft); font-size: 18px; }
+@media (max-width: 640px) {
+  .show { grid-template-columns: 62px 1fr; gap: 14px; }
+  .show-date b { font-size: 42px; }
+  .show > .btn, .show > .show-tba { grid-column: 2; justify-self: start; }
+}

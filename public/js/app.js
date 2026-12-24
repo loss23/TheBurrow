@@ -1,7 +1,6 @@
 // RichGXTH web app: router, shop, cart, library, seller desk and drops.
-import { api, call, upload, shrinkImage, mediaUrl, configured, publicFees, getProfile, profileImg, sendHit, pictureDataUrl, getHome, getArtists } from './api.js';
+import { api, call, upload, shrinkImage, mediaUrl, configured, publicFees, getProfile, profileImg, sendHit, pictureDataUrl, getHome, getArtists, getShows } from './api.js';
 import { money, DIGITAL, SELLER_TYPES, POSITIONS, splitFor, FONTS, PATTERNS, THEME_PRESETS, DEFAULT_THEME, cleanHandle, monthName } from './logic.js';
-import { nightdriveUrl } from '../firebase-config.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -185,10 +184,11 @@ async function home(section) {
     <section class="block" id="trending">${sectionHead('Trending', 'what’s selling this week.')}<div id="trendGrid" class="grid"><p class="dim">loading…</p></div></section>
     <section class="block" id="fresh">${sectionHead('New releases', 'fresh from the community.', '<a href="#/community" class="btn">See everything</a>')}<div id="freshGrid" class="grid"><p class="dim">loading…</p></div></section>
     <section class="block" id="rosterPeek"></section>
-    <section class="block" id="shows">${sectionHead('Shows', 'tickets and dates live on Nightdrive.', `<a href="${esc(nightdriveUrl)}" class="btn" target="_blank" rel="noopener">See shows on Nightdrive</a>`)}</section>
+    <section class="block" id="shows">${sectionHead('Upcoming shows', 'dates, venues and tickets.')}<div id="showList" class="show-list"><p class="dim">loading…</p></div></section>
     <section class="block sell-cta"><h2 class="hd">Sell your beats &amp; merch here</h2>
       <p class="dim">List your stuff and get paid out through Stripe. The platform keeps a <span data-fee>15</span>% fee on community sales. Sellers are approved by hand.</p>
       <a href="#/sell" class="btn red">Start selling</a></section>`);
+  loadShows();
   view.querySelector('.tracklist a[href="#shows"]').onclick = e => { e.preventDefault(); document.getElementById('shows')?.scrollIntoView({ behavior: 'smooth' }); };
   if (section) requestAnimationFrame(() => document.getElementById(section)?.scrollIntoView());
   showFees();
@@ -811,7 +811,7 @@ async function adminPage() {
   const want = location.hash.split('?')[0].split('/')[2];
   const tab = TABS.some(t => t[0] === want) ? want : 'sellers';
   view.innerHTML = wrap(`<section class="block">
-    <div class="sechead"><div><h2 class="rough">Admin</h2><p>sellers, money, the home page, the official store and drops.</p></div><a href="#/sell" class="btn">Seller desk</a></div>
+    <div class="sechead"><div><h2 class="rough">Admin</h2><p>sellers, money, the home page, the official store, drops and shows.</p></div><a href="#/sell" class="btn">Seller desk</a></div>
     <nav class="tabs portal-tabs" aria-label="Admin">${TABS.map(([k, v]) => `<a href="#/admin/${k}" class="btn small ${k === tab ? 'red' : ''}" ${k === tab ? 'aria-current="page"' : ''}>${v}</a>`).join('')}</nav>
     <div class="stack" style="gap: 28px; margin-top: 22px" id="adminBody"></div></section>`);
   const body = $('#adminBody');
@@ -839,10 +839,12 @@ async function adminPage() {
   } else {
     body.innerHTML = `<div class="panel" id="officialShopPanel"></div>
       <div class="panel"><h3 class="hd" style="margin: 0 0 6px; font-size: 26px">Upcoming drops</h3><p class="dim" style="margin: 0 0 14px">These show on the <a href="#/drops" class="accent">Drops</a> page with a countdown.</p><div id="dropAdmin"></div></div>
+      <div class="panel"><h3 class="hd" style="margin: 0 0 6px; font-size: 26px">Upcoming shows</h3><p class="dim" style="margin: 0 0 14px">These show on the home page under Upcoming shows, with your ticket link.</p><div id="showAdmin"></div></div>
       <div class="panel"><h3 class="hd" style="margin: 0 0 6px; font-size: 26px">Official items</h3><p class="dim" style="margin: 0 0 14px">Official merch comes from RichGXTH’s Shopify store. Official beats, songs and bundles are made on your <a class="accent" href="#/sell/listings">seller desk</a> with “official” ticked.</p></div>
       <div><h3 class="hd" style="font-size: 30px; margin: 16px 0 4px">Official orders</h3><div id="officialSales"></div></div>`;
     shopPanel(me, true);
     dropAdmin();
+    showAdmin();
     loadSales('#officialSales', async () => (await call('officialOrders')).orders);
   }
 }
@@ -1265,6 +1267,50 @@ async function loadSales(sel, fetchFn) {
     }));
     box.querySelectorAll('[data-ship]').forEach(f => f.onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { await call('markShipped', { orderId: f.dataset.ship, tracking: f.tracking.value }); toast('Marked shipped.'); loadSales(sel, fetchFn); }); });
   } catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+
+// ---------- upcoming shows ----------
+const showWhen = at => new Date(at).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const showDay = at => { const d = new Date(at); return { mon: d.toLocaleString(undefined, { month: 'short' }), day: d.getDate() }; };
+const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+const showRow = s => { const d = showDay(s.at); return `<div class="show">
+    <div class="show-date"><span>${esc(d.mon)}</span><b>${d.day}</b></div>
+    <div class="show-main"><h3>${esc(s.title)}</h3>
+      <p>${esc(showWhen(s.at))}${s.venue ? ` · ${esc(s.venue)}` : ''}${s.city ? ` · ${esc(s.city)}` : ''}</p>${s.note ? `<p class="dim">${esc(s.note)}</p>` : ''}</div>
+    ${s.url ? `<a class="btn red" href="${esc(s.url)}" target="_blank" rel="noopener nofollow" title="${esc(hostOf(s.url))}">${esc(s.linkLabel || 'Tickets')}</a>` : '<span class="show-tba">Tickets soon</span>'}</div>`; };
+async function loadShows() {
+  const box = $('#showList');
+  if (!box) return;
+  try {
+    const shows = await getShows();
+    if (!document.body.contains(box)) return;
+    box.innerHTML = shows.length ? shows.map(showRow).join('') : '<p class="empty">No shows on the calendar yet. Check back soon.</p>';
+  } catch { box.innerHTML = '<p class="dim">The shows didn’t load. Refresh to try again.</p>'; }
+}
+async function showAdmin(edit) {
+  const box = $('#showAdmin');
+  const shows = await getShows().catch(() => []);
+  if (!document.body.contains(box)) return;
+  const local = at => { const d = new Date(at); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+  const e = edit ? shows.find(s => s.id === edit) : null;
+  box.innerHTML = `${shows.map(s => `<div class="rowline"><div><span class="hd">${esc(s.title)}</span><div class="dim" style="font-size: 17px">${esc(showWhen(s.at))}${s.venue ? ' · ' + esc(s.venue) : ''}${s.city ? ' · ' + esc(s.city) : ''}${s.url ? ` · <a href="${esc(s.url)}" target="_blank" rel="noopener nofollow">${esc(s.linkLabel)}: ${esc(hostOf(s.url))}</a>` : ' · no link yet'}</div></div>
+      <div style="display: flex; gap: 8px"><button type="button" class="btn small" data-editshow="${esc(s.id)}">Edit</button><button type="button" class="btn small" data-delshow="${esc(s.id)}">Remove</button></div></div>`).join('') || '<p class="dim">No upcoming shows yet.</p>'}
+    <form class="form" id="sf" style="margin-top: 18px">
+      <label>Show name<input name="title" maxlength="80" required placeholder="Dead Bunnies live" value="${esc(e?.title || '')}"></label>
+      <label>Date and time<input name="at" type="datetime-local" required value="${e ? local(e.at) : ''}"></label>
+      <label>Venue (optional)<input name="venue" maxlength="80" value="${esc(e?.venue || '')}"></label>
+      <label>City (optional)<input name="city" maxlength="60" placeholder="Houston, TX" value="${esc(e?.city || '')}"></label>
+      <label>Ticket or info link (optional)<input name="url" maxlength="500" inputmode="url" placeholder="https://…" value="${esc(e?.url || '')}"></label>
+      <label>Button text<input name="linkLabel" maxlength="24" placeholder="Tickets" value="${esc(e?.linkLabel || '')}"></label>
+      <label class="full">Note (optional)<input name="note" maxlength="140" placeholder="all ages, free before 10, etc." value="${esc(e?.note || '')}"></label>
+      <div class="full" style="display: flex; gap: 10px"><button class="btn red">${e ? 'Save show' : 'Add show'}</button>${e ? '<button type="button" class="btn" id="sfCancel">Cancel</button>' : ''}</div></form>`;
+  box.querySelectorAll('[data-delshow]').forEach(b => b.onclick = () => busy(b, async () => { await call('deleteShow', { id: b.dataset.delshow }); toast('Show removed.'); showAdmin(); }));
+  box.querySelectorAll('[data-editshow]').forEach(b => b.onclick = () => showAdmin(b.dataset.editshow));
+  $('#sfCancel') && ($('#sfCancel').onclick = () => showAdmin());
+  $('#sf').onsubmit = ev => { ev.preventDefault(); const f = ev.target; busy(ev.submitter, async () => {
+    await call('saveShow', { id: e?.id, title: f.title.value, at: new Date(f.at.value).getTime(), venue: f.venue.value, city: f.city.value, url: f.url.value, linkLabel: f.linkLabel.value, note: f.note.value });
+    toast(e ? 'Show saved.' : 'Show added.'); showAdmin();
+  }); };
 }
 
 async function dropAdmin() {

@@ -231,6 +231,28 @@ export function checkDrop(d = {}, now = Date.now()) {
   return { drop: { title, type, dropAt: Math.round(at), note: clean(d.note, 140) } };
 }
 
+// An upcoming show, added by an admin: a name, when, where, and a link of their choosing for tickets
+// or info (any http/https address).
+export function cleanUrl(u) {
+  const t = String(u ?? '').trim();
+  if (!t) return '';
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(t) ? t : `https://${t}`);
+    if (!['http:', 'https:'].includes(url.protocol) || !url.hostname.includes('.')) return null;
+    return url.href.slice(0, 500);
+  } catch { return null; }
+}
+export function checkShow(d = {}, now = Date.now()) {
+  const title = clean(d.title, 80);
+  if (!title) return { error: 'Give the show a name.' };
+  const at = typeof d.at === 'number' ? d.at : Date.parse(d.at || '');
+  if (!Number.isFinite(at)) return { error: 'Pick the date and time of the show.' };
+  if (at < now - 864e5) return { error: 'That date has already passed.' };
+  const url = cleanUrl(d.url);
+  if (url === null) return { error: 'That link doesn’t look right. Paste the full web address, like https://tickets.example.com/show.' };
+  return { show: { title, at: Math.round(at), venue: clean(d.venue, 80), city: clean(d.city, 60), url, linkLabel: clean(d.linkLabel, 24) || 'Tickets', note: clean(d.note, 140) } };
+}
+
 // "3D 04H 12M 09S" until a drop, or null once it's out.
 export function countdown(at, now = Date.now()) {
   let s = Math.floor((at - now) / 1000);

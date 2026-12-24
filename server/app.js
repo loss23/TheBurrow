@@ -1,6 +1,7 @@
 // RichGXTH's API for Cloudflare Workers (worker.js is the entry point).
 //   POST /api/<action>          JSON body, header "Authorization: Bearer <Firebase ID token>"
 //   POST /api/upload?kind=...   raw file body (image | preview | file), same sign-in header
+//   GET  /api/shows             upcoming shows, with their ticket links
 //   GET  /media/pub/...         public pictures and audio previews (from R2)
 //   GET  /dl/<listingId>?...    a buyer's download, through a short-lived signed link
 //   POST /stripe-webhook        Stripe events
@@ -19,6 +20,8 @@ const ACTIONS = {
   me: (h, u) => h.me(u),
   saveBundle: (h, u, d) => h.saveBundle(u, d),
   adminEarnings: (h, u) => h.adminEarnings(u),
+  saveShow: (h, u, d) => h.saveShow(u, d),
+  deleteShow: (h, u, d) => h.deleteShow(u, d),
   setCheckoutMode: (h, u, d) => h.setCheckoutMode(u, d),
   setOwnerPayout: (h, u) => h.setOwnerPayout(u),
   retryTransfers: (h, u, d) => h.retryTransfers(u, d),
@@ -152,10 +155,10 @@ export async function handleRequest(req, env, deps) {
   }
 
   // public profile pages (no sign-in)
-  if (req.method === 'GET' && (url.pathname === '/api/home' || url.pathname === '/api/artists')) {
+  if (req.method === 'GET' && (url.pathname === '/api/home' || url.pathname === '/api/artists' || url.pathname === '/api/shows')) {
     try {
       const h = getApp().handlers;
-      return json(url.pathname === '/api/home' ? await h.publicHome() : await h.publicArtists(), 200, { ...cors, 'Cache-Control': 'public, max-age=60' });
+      return json(url.pathname === '/api/home' ? await h.publicHome() : url.pathname === '/api/shows' ? await h.publicShows() : await h.publicArtists(), 200, { ...cors, 'Cache-Control': 'public, max-age=60' });
     } catch (e) { console.error('Public page failed', e.message); return json({ error: { code: 'internal', message: 'That didn’t load. Try again.' } }, 500, cors); }
   }
   if (req.method === 'GET' && url.pathname === '/api/profile') {
